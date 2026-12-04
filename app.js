@@ -1,8 +1,11 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-import { getFirestore, collection, addDoc, deleteDoc, doc, onSnapshot, query, orderBy, serverTimestamp, writeBatch, getDocs } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+import { getFirestore, collection, doc, getDocs, onSnapshot, setDoc, deleteDoc, writeBatch, runTransaction, serverTimestamp, addDoc } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
 const $ = id => document.getElementById(id);
+
+// Se conserva Firebase Authentication. Esta versión inicial no consulta ni modifica
+// las colecciones de producción existentes.
 const firebaseConfig = {
   apiKey: "AIzaSyCPFKeVPFpsFSdvnK6fjjhWfo8H949lon0",
   authDomain: "krokicol-gestor-produccion.firebaseapp.com",
@@ -11,16 +14,34 @@ const firebaseConfig = {
   messagingSenderId: "1076212200191",
   appId: "1:1076212200191:web:6c0b0b1ef071af136f52ca"
 };
-const firebaseApp = initializeApp(firebaseConfig);
-const auth = getAuth(firebaseApp);
-const db = getFirestore(firebaseApp);
-const recordsCollection = collection(db, "productionRecords");
-let unsubscribeRecords = null;
-let sizes = ["39","40","41","42"];
-let records = [];
-$("date").value = new Date().toISOString().slice(0,10);
 
-// Acceso: la base de datos solo se consulta después de autenticar al usuario.
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const sections = {
+  programacion: {
+    title: "Programación",
+    description: "Planificación de producción, referencia, lote y formatos asociados."
+  },
+  areas: {
+    title: "Áreas de Producción",
+    description: "Seguimiento de la información de cada área y etapa del proceso."
+  },
+  operarios: {
+    title: "Registro de Operarios",
+    description: "Administración del registro y la información de los operarios."
+  },
+  inventario: {
+    title: "Inventario",
+    description: "Control y consulta de inventario."
+  },
+  formatos: {
+    title: "Formatos Guía",
+    description: "Biblioteca de los formatos base que utilizará el gestor."
+  }
+};
+
 $("loginForm").addEventListener("submit", async event => {
   event.preventDefault();
   const button = $("loginButton");
@@ -47,1685 +68,1296 @@ $("logoutButton").addEventListener("click", async () => {
   if (confirm("¿Quieres cerrar tu sesión?")) await signOut(auth);
 });
 
+function showHome() {
+  if (history.state?.krokiApp && history.state.krokiView !== "home") {
+    history.replaceState({ krokiApp: true, krokiView: "home" }, "", location.href);
+  }
+  $("operariosView").hidden = true;
+  $("areasView").hidden = true;
+  $("homeScreen").hidden = false;
+  $("sectionView").hidden = true;
+  $("formatsView").hidden = true;
+  $("programacionView").hidden = true;
+  $("inventoryView").hidden = true;
+  $("blankFormatsView").hidden = true;
+}
+function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","blankFormatsView","operariosView","areasView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
+function openSection(key, addHistory = true) {
+  if (addHistory && history.state?.krokiApp) {
+    history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
+  }
+  if (key === "operarios") { hideMainViews(); $("operariosView").hidden = false; renderOperariosLots(); return; }
+  if (key === "areas") { hideMainViews(); $("areasView").hidden = false; renderProductionAreaLots(); return; }
+  if (key === "formatos") { hideMainViews(); $("formatsView").hidden = false; renderFormats(); return; }
+  if (key === "formatos-blanco") { hideMainViews(); $("blankFormatsView").hidden = false; resetBlankFormats(); return; }
+  if (key === "programacion") { $("homeScreen").hidden = true; $("sectionView").hidden = true; $("formatsView").hidden = true; $("programacionView").hidden = false; $("inventoryView").hidden = true; showLotList(); return; }
+  if (key === "inventario") { $("homeScreen").hidden = true; $("sectionView").hidden = true; $("formatsView").hidden = true; $("programacionView").hidden = true; $("inventoryView").hidden = false; startInventory(); return; }
+  const section = sections[key]; if (!section) return;
+  $("sectionTitle").textContent = section.title; $("sectionDescription").textContent = section.description;
+  $("homeScreen").hidden = true; $("sectionView").hidden = false; $("formatsView").hidden = true; $("programacionView").hidden = true;
+}
+document.querySelectorAll("[data-section]").forEach(button => {
+  button.addEventListener("click", () => openSection(button.dataset.section));
+});
+window.addEventListener("popstate", event => {
+  if (event.state?.krokiApp && event.state.krokiView && event.state.krokiView !== "home") {
+    openSection(event.state.krokiView, false);
+  } else {
+    showHome();
+  }
+});
+$("backHome").addEventListener("click", showHome);
+$("formatsBack").addEventListener("click", showHome);
+
 onAuthStateChanged(auth, user => {
-  if (unsubscribeRecords) { unsubscribeRecords(); unsubscribeRecords = null; }
+  if (user && !history.state?.krokiApp) {
+    history.replaceState({ krokiApp: true, krokiView: "home" }, "", location.href);
+  }
   $("authScreen").hidden = !!user;
   $("homeScreen").hidden = !user;
-  $("productionView").hidden = true;
-  $("lineView").hidden = true;
-
-  if (!user) { records = []; renderRecords(); return; }
-  $("userEmail").textContent = user.email || "Usuario autorizado";
-  unsubscribeRecords = onSnapshot(query(recordsCollection, orderBy("createdAt", "desc")), snapshot => {
-    records = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-    renderRecords();
-    const status = $("connectionStatus");
-    if (status) status.textContent = "· Datos sincronizados";
-  }, error => {
-    console.error("Error al sincronizar producción:", error);
-    alert("No se pudieron cargar los registros. Revisa las reglas de Firestore y tu conexión.");
-  });
+  $("sectionView").hidden = true;
+  $("formatsView").hidden = true;
+  $("programacionView").hidden = true;
+  $("inventoryView").hidden = true;
+  $("blankFormatsView").hidden = true;
+  $("operariosView").hidden = true;
+  $("areasView").hidden = true;
 });
 
-function renderSizeInputs(){
-  $("sizeInputs").innerHTML = sizes.map(s=>`<tr><td>${s}</td><td><input type="number" min="0" max="100" step="1" list="quantityOptions" class="int" data-size="${s}" placeholder="0"></td><td><input type="number" min="0" max="100" step="1" list="quantityOptions" class="bad" data-size="${s}" placeholder="0"></td><td class="good-cell" id="good-${s}">0</td></tr>`).join("");
-  document.querySelectorAll(".int,.bad").forEach(el=>el.addEventListener("input", updateGoods));
+
+
+// PROGRAMACIÓN: registros locales en esta primera etapa; no modifica Firestore.
+const PROGRAM_KEY="kroki_programaciones_v1";
+const FORMAT_OPTIONS=[["capellada","Capellada"],["correas","Correas"],["planta","Planta"],["pegue","Pegue"],["linea","Línea"],["empaque","Empaque"]];
+let currentProgramId=null, draftSelectedFormats=[];
+function getPrograms(){try{return JSON.parse(localStorage.getItem(PROGRAM_KEY)||"[]")}catch{return []}}
+function savePrograms(x){localStorage.setItem(PROGRAM_KEY,JSON.stringify(x))}
+function makeId(){return "lot_"+Date.now()+"_"+Math.random().toString(36).slice(2,8)}
+function showLotList(){$("programListView").hidden=false;$("programEditorView").hidden=true;renderLotList()}
+function renderLotList(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));$("lotList").innerHTML=lots.length?lots.map(x=>`<article class="lot-row"><div class="lot-name">${escapeHtml(x.reference||"Sin referencia")} - ${escapeHtml(x.lot||"Sin lote")}</div><div class="lot-row-actions"><span class="lot-status ${x.status==="finished"?"finished":"in-progress"}">${x.status==="finished"?"Terminado":"En proceso"}</span><button class="button small-button" data-edit-lot="${escapeHtml(x.id)}">${x.status==="finished"?"Ver":"Editar"}</button></div></article>`).join(""):'<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Selecciona “Añadir programación” para crear el primero.</span></div>';document.querySelectorAll("[data-edit-lot]").forEach(b=>b.addEventListener("click",()=>openProgram(b.dataset.editLot)))}
+function openProgram(id=null){
+  currentProgramId=id;
+  const old=id?getPrograms().find(x=>x.id===id):null;
+  if(id&&!old)return;
+  $("programListView").hidden=true;$("programEditorView").hidden=false;
+  $("editorTitle").textContent=old?`${old.reference} - ${old.lot}`:"Nueva programación";
+  const locked=old?.status==="finished";
+  $("editorMessage").textContent=locked?"Lote terminado: consulta de solo lectura.":"";
+  const now=new Date(),today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+  const data=old||{reference:"",lot:"",startDate:"",endDate:"",sizes:"",programDate:today,colors:Array.from({length:4},(_,i)=>({name:`COLOR ${i+1}`})),formats:[],capellada:Array(4).fill(""),correas:Array(4).fill("")};
+  ["pReference","pLot","pStartDate","pEndDate","pSizes","pProgramDate","pMixSLabel","pMixLLabel"].forEach(k=>$(k).disabled=!!locked);
+  $("saveProgramButton").hidden=!!locked;$("finishProgramButton").hidden=!!locked;$("openFormatPicker").disabled=!!locked;
+  $("pReference").value=data.reference||"";$("pStartDate").value=data.startDate||"";$("pEndDate").value=data.endDate||"";$("pSizes").value=data.sizes||"";$("pProgramDate").value=data.programDate||today;
+  $("pLot").value=data.lot||"";
+  $("pMixSLabel").value=data.mixSLabel??"S";$("pMixLLabel").value=data.mixLLabel??"L";
+  draftSelectedFormats=[...(data.formats||[])];
+  renderColorRows(data.colors||[]);
+  renderAreaRows("capelladaRows",data.capellada||[],locked);renderAreaRows("correasRows",data.correas||[],locked);
+  document.querySelectorAll("#programEditorView input,#programEditorView textarea").forEach(el=>{if(locked)el.disabled=true});
+  $("addColorRow").disabled=!!locked;document.querySelectorAll("[data-remove-color]").forEach(btn=>btn.disabled=!!locked);
+  renderSelectedFormatChips();updateReferenceSuggestions();
 }
-function updateGoods(){
-  sizes.forEach(s=>{
-    const total = Number(document.querySelector(`.int[data-size="${s}"]`)?.value || 0);
-    const bad = Number(document.querySelector(`.bad[data-size="${s}"]`)?.value || 0);
-    $("good-"+s).textContent = Math.max(0,total-bad);
-    $("good-"+s).style.color = bad>total ? "#b04438" : "";
+function renderColorRows(colors){
+  const rows = colors?.length ? colors : [{name:"COLOR 1"},{name:"COLOR 2"},{name:"COLOR 3"},{name:"COLOR 4"}];
+  $("mainColorRows").innerHTML=rows.map((c,i)=>`<tr>
+    <td><div class="color-cell"><input data-color="${i}" data-field="name" aria-label="Color ${i+1}" value="${escapeHtml(c.name||"")}" placeholder="Color ${i+1}"><button class="remove-color" type="button" data-remove-color="${i}" aria-label="Eliminar color ${i+1}" title="Eliminar color">×</button></div></td>
+    <td><input data-color="${i}" data-field="rfe" value="${escapeHtml(c.rfe||"")}" aria-label="RFE color ${i+1}"></td>
+    <td><input type="text" inputmode="decimal" autocomplete="off" class="mix-entry numeric-right" data-color="${i}" data-field="mixS" value="${escapeHtml(c.mixS??"")}" placeholder="0.00" aria-label="Valor de mezcla S para color ${i+1}"></td>
+    <td><input type="text" inputmode="decimal" autocomplete="off" class="mix-entry numeric-right" data-color="${i}" data-field="mixL" value="${escapeHtml(c.mixL??"")}" placeholder="0.00" aria-label="Valor de mezcla L para color ${i+1}"></td>
+    <td><input data-color="${i}" data-field="programming" value="${escapeHtml(c.programming||"")}" aria-label="Programación color ${i+1}"></td>
+    <td><textarea data-color="${i}" data-field="observations" aria-label="Observaciones color ${i+1}">${escapeHtml(c.observations||"")}</textarea></td>
+  </tr>`).join("");
+  renderAreaRows("capelladaRows", collectAreaValues("capelladaRows"), $("capelladaProgramCard").hidden===false);
+  renderAreaRows("correasRows", collectAreaValues("correasRows"), $("correasProgramCard").hidden===false);
+}
+function collectAreaValues(target){return [...document.querySelectorAll(`[data-area="${target}"]`)].map(el=>el.value)}
+function renderAreaRows(target,values,locked=false){
+  const colors=[...document.querySelectorAll('#mainColorRows [data-field="name"]')].map((el,i)=>el.value||`COLOR ${i+1}`);
+  $(target).innerHTML=colors.map((color,i)=>`<tr><td class="area-color-label" data-area-color="${i}">${escapeHtml(color)}</td><td><input data-area="${target}" data-index="${i}" class="numeric-right" type="number" min="0" step="1" inputmode="numeric" value="${escapeHtml(values[i]??"")}" aria-label="Programación ${escapeHtml(color)}" ${locked?"disabled":""}></td></tr>`).join("");
+}
+function addColorRow(){
+  const data=collectProgram();
+  data.colors.push({name:`COLOR ${data.colors.length+1}`,rfe:"",mixS:"",mixL:"",programming:"",observations:""});
+  data.capellada.push("");data.correas.push("");
+  renderColorRows(data.colors);
+  renderAreaRows("capelladaRows",data.capellada);renderAreaRows("correasRows",data.correas);
+}
+function removeColorRow(index){
+  const data=collectProgram();
+  if(data.colors.length<=1){alert("Debe quedar al menos un color.");return;}
+  data.colors.splice(index,1);data.capellada.splice(index,1);data.correas.splice(index,1);
+  renderColorRows(data.colors);renderAreaRows("capelladaRows",data.capellada);renderAreaRows("correasRows",data.correas);
+}
+function renderSelectedFormatChips(){$("selectedFormatChips").innerHTML=draftSelectedFormats.length?draftSelectedFormats.map(id=>`<span class="format-chip">${escapeHtml(FORMAT_OPTIONS.find(x=>x[0]===id)?.[1]||id)}</span>`).join(""):'<span class="muted">No has seleccionado formatos.</span>';$('capelladaProgramCard').hidden=!draftSelectedFormats.includes("capellada");$('correasProgramCard').hidden=!draftSelectedFormats.includes("correas");["capelladaRows","correasRows"].forEach(id=>document.querySelectorAll(`#${id} [data-index]`).forEach((el,i)=>{const color=document.querySelector(`[data-color="${i}"][data-field="name"]`)?.value||`COLOR ${i+1}`;const label=document.querySelector(`#${id} [data-area-color="${i}"]`);if(label)label.textContent=color||`COLOR ${i+1}`}))}
+function openFormatModal(){const chosen=new Set(draftSelectedFormats);$("formatChoiceGrid").innerHTML=FORMAT_OPTIONS.map(([id,name])=>`<label class="format-choice"><input type="checkbox" value="${id}" ${chosen.has(id)?"checked":""}><span>${name}</span></label>`).join("");$("formatModal").hidden=false}
+function updateReferenceSuggestions(){const refs=[...new Set(getPrograms().map(x=>x.reference).filter(Boolean))];$("referenceSuggestions").innerHTML=refs.map(x=>`<option value="${escapeHtml(x)}"></option>`).join("")}
+function collectProgram(){
+  const colors=[...document.querySelectorAll('#mainColorRows tr')].map((row,i)=>{
+    const g=f=>row.querySelector(`[data-color="${i}"][data-field="${f}"]`)?.value||"";
+    return{name:g("name"),rfe:g("rfe"),mixS:g("mixS").replace(",", "."),mixL:g("mixL").replace(",", "."),programming:g("programming"),observations:g("observations")};
   });
+  const area=id=>[...document.querySelectorAll(`[data-area="${id}"]`)].map(el=>el.value||"");
+  return{id:currentProgramId||makeId(),reference:$('pReference').value.trim(),lot:($('pLot').value||'').trim(),startDate:$('pStartDate').value,endDate:$('pEndDate').value,sizes:$('pSizes').value.trim(),programDate:$('pProgramDate').value,mixSLabel:$('pMixSLabel').value.trim()||'S',mixLLabel:$('pMixLLabel').value.trim()||'L',colors,formats:[...draftSelectedFormats],capellada:area("capelladaRows"),correas:area("correasRows"),status:"in-progress",updatedAt:new Date().toISOString()};
 }
-const availableSizes = Array.from({length:26}, (_,i)=>String(i+20)); // 20 a 45
-let selectedSizes = new Set(["39","40","41","42"]);
-let confirmedSizes = ["39","40","41","42"];
-function compareSizes(a,b){
-  const aSpecial = String(a).endsWith("*"), bSpecial = String(b).endsWith("*");
-  const aNumber = Number(String(a).replace("*","")), bNumber = Number(String(b).replace("*",""));
-  if(aSpecial !== bSpecial) return aSpecial ? 1 : -1;
-  return aNumber - bNumber;
-}
+function validateProgram(d){if(!d.reference||!d.lot){alert("Completa la referencia y el número de lote.");return false}const duplicate=getPrograms().find(x=>x.id!==d.id&&x.lot.trim().toLowerCase()===d.lot.toLowerCase());if(duplicate){alert(`El lote ${d.lot} ya está registrado para ${duplicate.reference}.`);return false}return true}
+function persistProgram(d){const all=getPrograms(),i=all.findIndex(x=>x.id===d.id);if(i<0)all.push(d);else all[i]=d;savePrograms(all);ensureOperariosLot(d)}
+function saveCurrentProgram(){const d=collectProgram();if(!validateProgram(d))return;persistProgram(d);currentProgramId=d.id;$('editorTitle').textContent=`${d.reference} - ${d.lot}`;$('editorMessage').textContent="Programación guardada correctamente.";updateReferenceSuggestions()}
+async function finishCurrentProgram(){const d=collectProgram();if(!validateProgram(d))return;if(!confirm("¿Terminar este lote? Quedará cerrado y se descargará su programación en Excel."))return;d.status="finished";d.endDate=d.endDate||new Date().toISOString().slice(0,10);persistProgram(d);try{await downloadProgramExcel(d)}catch(e){console.error(e);alert("El lote quedó terminado, pero no se pudo generar el Excel. Comprueba la conexión.")}showLotList()}
+async function downloadProgramExcel(d){if(!window.XLSX)throw Error("No está disponible la herramienta Excel");const res=await fetch("templates/01_PROGRAMACI_N.xlsx");if(!res.ok)throw Error("No se encontró la plantilla oficial");const wb=XLSX.read(await res.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets["PROGRAMACIÓN"]||wb.Sheets[wb.SheetNames[0]];const put=(cell,v)=>{if(v!==undefined&&v!==null&&v!=="")ws[cell]={...(ws[cell]||{}),t:"s",v:String(v)}};put("A1",`PROGRAMACIÓN - ${d.reference} - LOTE ${d.lot}`);put("A2",`FECHA DE INICIO: ${d.startDate||""}`);put("D2",`FECHA DE FINALIZACIÓN: ${d.endDate||""}`);put("A3",`TALLAS: ${d.sizes||""}`);put("D3",`FECHA DE PROGRAMACIÓN: ${d.programDate||""}`);d.colors.forEach((c,i)=>{let n=i+6;put(`A${n}`,c.name);put(`B${n}`,c.rfe);put(`C${n}`,c.mixS);put(`D${n}`,c.mixL);put(`E${n}`,c.programming);put(`F${n}`,c.observations)});if(d.formats.includes("capellada"))d.capellada.forEach((v,i)=>{put(`A${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`B${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`A${n}`])ws[`A${n}`].v="";if(ws[`B${n}`])ws[`B${n}`].v=""}if(d.formats.includes("correas"))d.correas.forEach((v,i)=>{put(`D${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`E${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`D${n}`])ws[`D${n}`].v="";if(ws[`E${n}`])ws[`E${n}`].v=""}XLSX.writeFile(wb,formatDownloadName(d.reference,d.lot,"Programación"),{cellStyles:true})}
+function safeName(x){return String(x||"").replace(/[\\/:*?"<>|]+/g,"_").replace(/\s+/g,"_")}
+function formatDownloadName(reference, lot, format){const clean=v=>String(v||"").replace(/[\\/:*?"<>|]+/g,"-").replace(/\s+/g," ").trim();return `${clean(reference)} - ${clean(lot)} - ${clean(format)}.xlsx`;}
+$('addColorRow').addEventListener('click',addColorRow);
+$('mainColorRows').addEventListener('click',e=>{const btn=e.target.closest('[data-remove-color]');if(btn)removeColorRow(Number(btn.dataset.removeColor))});
+$('mainColorRows').addEventListener('input',e=>{const t=e.target;if(t.matches('[data-field="name"]')){const i=t.dataset.color;document.querySelectorAll(`[data-area-color="${i}"]`).forEach(el=>el.textContent=t.value||`COLOR ${Number(i)+1}`)}});
+$('newProgramButton').addEventListener('click',()=>openProgram());$('backToLots').addEventListener('click',showLotList);$('programBack').addEventListener('click',showHome);$('openFormatPicker').addEventListener('click',openFormatModal);$('closeFormatModal').addEventListener('click',()=>$('formatModal').hidden=true);$('cancelFormatSelection').addEventListener('click',()=>$('formatModal').hidden=true);$('confirmFormatSelection').addEventListener('click',()=>{draftSelectedFormats=[...$('formatChoiceGrid').querySelectorAll('input:checked')].map(x=>x.value);$('formatModal').hidden=true;renderSelectedFormatChips()});$('saveProgramButton').addEventListener('click',saveCurrentProgram);$('finishProgramButton').addEventListener('click',finishCurrentProgram);
+$('pReference').addEventListener('change',()=>{const ref=$('pReference').value.trim().toLowerCase();if(currentProgramId)return;const prev=getPrograms().filter(x=>x.reference.trim().toLowerCase()===ref).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""))[0];if(prev&&confirm(`¿Usar como sugerencia los colores, tallas y formatos de ${prev.reference}?`)){$('pSizes').value=prev.sizes||"";renderColorRows(prev.colors||[]);draftSelectedFormats=[...(prev.formats||[])];renderAreaRows("capelladaRows",prev.capellada||[]);renderAreaRows("correasRows",prev.correas||[]);renderSelectedFormatChips()}});
 
-
-function renderSizePicker(){
-  const makeOptions = special => availableSizes.map(n=>{
-    const value = special ? `${n}*` : n;
-    const checked = selectedSizes.has(value) ? "checked" : "";
-    return `<label class="size-chip ${checked ? "is-selected" : ""}"><input type="checkbox" value="${value}" ${checked}><span>${value}</span></label>`;
-  }).join("");
-  $("normalSizeOptions").innerHTML = makeOptions(false);
-  $("specialSizeOptions").innerHTML = makeOptions(true);
-  document.querySelectorAll(".size-chip input").forEach(input=>{
-    input.addEventListener("change",()=>{
-      if(input.checked) selectedSizes.add(input.value); else selectedSizes.delete(input.value);
-      input.closest(".size-chip").classList.toggle("is-selected",input.checked);
-      $("selectedCount").textContent = `${selectedSizes.size} seleccionada${selectedSizes.size===1?"":"s"}`;
-    });
-  });
-  $("selectedCount").textContent = `${selectedSizes.size} seleccionada${selectedSizes.size===1?"":"s"}`;
-}
-
-function openSizePicker(){
-  selectedSizes = new Set(confirmedSizes);
-  renderSizePicker();
-  $("sizeModal").hidden = false;
-}
-function closeSizePicker(){ $("sizeModal").hidden = true; }
-$("openSizePicker").addEventListener("click", openSizePicker);
-$("closeSizePicker").addEventListener("click", closeSizePicker);
-$("cancelSizePicker").addEventListener("click", closeSizePicker);
-$("sizeModalBackdrop").addEventListener("click", closeSizePicker);
-$("confirmSizePicker").addEventListener("click",()=>{
-  if(!selectedSizes.size){alert("Selecciona al menos una talla para continuar.");return;}
-  confirmedSizes = [...selectedSizes].sort(compareSizes);
-  sizes = [...confirmedSizes];
-  $("sizes").value = confirmedSizes.join(", ");
-  renderSizeInputs();
-  closeSizePicker();
-});
-function formatDate(date){const [year,month,day]=String(date).split("-");return `${day}/${month}/${year}`;}
-function renderRecords(){
-  $("countRows").textContent=records.length;
-  $("recordsHead").innerHTML=`<tr><th>Fecha</th><th>Turno</th><th>Color</th><th>Operario</th>${sizes.map(s=>`<th>${s} INT</th><th>${s} BUENO</th><th>${s} MALO</th>`).join("")}<th>Acción</th></tr>`;
-  $("recordsBody").innerHTML=records.length?records.map((r,i)=>`<tr><td>${formatDate(r.date)}</td><td>${r.shift}</td><td>${escapeHtml(r.color)}</td><td>${escapeHtml(r.operator)}</td>${sizes.map(s=>`<td>${r.values[s]?.int??""}</td><td>${r.values[s]?.good??""}</td><td>${r.values[s]?.bad??""}</td>`).join("")}<td><button class="text-button" data-delete="${i}">Eliminar</button></td></tr>`).join(""):`<tr><td class="empty" colspan="${5+sizes.length*3}">Todavía no hay registros. Agrega el primer operario.</td></tr>`;
-  document.querySelectorAll("[data-delete]").forEach(b=>b.addEventListener("click",async()=>{
-    const record = records[Number(b.dataset.delete)];
-    if (!record?.id || !confirm("¿Eliminar este registro de producción?")) return;
-    try { await deleteDoc(doc(db, "productionRecords", record.id)); }
-    catch (error) { console.error(error); alert("No se pudo eliminar el registro. Inténtalo de nuevo."); }
+// Biblioteca local de plantillas: las plantillas originales se incluyen en /templates.
+const baseFormats = [
+  ["programacion","Programación","Plantilla de referencia, lote, colores, tallas y programación","templates/01_PROGRAMACI_N.xlsx"],
+  ["capellada","1. Capellada","Control de producción de TPU capellada","templates/02_1-CAPELLADA.xlsx"],
+  ["correas","2. Correas","Control de producción de TPU correas","templates/03_2_CORREAS.xlsx"],
+  ["planta","3. Planta","Control de estaciones y tallas de planta","templates/04_3_PLANTA.xlsx"],
+  ["pegue","4. Pegue 1","Control de inyectadas, averiados y buenos","templates/05_4_PEGUE_1.xlsx"],
+  ["linea","5. Línea","Control de producción en línea","templates/06_5_L_NEA.xlsx"],
+  ["empaque","6. Empaque","Control de cantidades y empaque","templates/07_6_EMPAQUE.xlsx"],
+  ["operarios","Registro de Operarios","Registro por fecha, turno, color y operario","templates/08_REGISTROS_OPERARIOS.xlsx"],
+  ["inventario","Inventario","Plantilla de control de inventario","templates/09_INVENTARIO.xlsx"]
+];
+const BLANK_FORMATS = [
+  ["capellada","1. Capellada","templates/02_1-CAPELLADA.xlsx"],
+  ["correas","2. Correas","templates/03_2_CORREAS.xlsx"],
+  ["planta","3. Planta","templates/04_3_PLANTA.xlsx"],
+  ["pegue","4. Pegue 1","templates/05_4_PEGUE_1.xlsx"],
+  ["linea","5. Línea","templates/06_5_L_NEA.xlsx"],
+  ["empaque","6. Empaque","templates/07_6_EMPAQUE.xlsx"]
+];
+const libraryKey = "kroki_format_library_v1";
+const customKey = "kroki_custom_formats_v1";
+function getRemoved(){try{return JSON.parse(localStorage.getItem(libraryKey)||"[]")}catch{return []}}
+function getCustom(){try{return JSON.parse(localStorage.getItem(customKey)||"[]")}catch{return []}}
+function renderFormats(){
+  const removed=getRemoved(), custom=getCustom();
+  const items=baseFormats.filter(x=>!removed.includes(x[0])).map(x=>({id:x[0],name:x[1],desc:x[2],url:x[3],builtin:true})).concat(custom);
+  $("formatCount").textContent=`${items.length} formato${items.length===1?"":"s"} disponible${items.length===1?"":"s"}`;
+  $("formatGrid").innerHTML=items.map(item=>`
+    <article class="format-item">
+      <div class="format-file-icon">▤</div>
+      <div class="format-meta"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.desc||"Plantilla agregada a la biblioteca")}</small></div>
+      <div class="format-actions">
+        <a href="${item.url}" ${item.builtin?'download':`download="${escapeHtml(item.fileName||"formato.xlsx")}"`}>Descargar</a>
+        <button class="remove-format" data-remove="${escapeHtml(item.id)}">Retirar</button>
+      </div>
+    </article>`).join("") || '<p class="muted">No hay formatos en la biblioteca. Agrega una plantilla para comenzar.</p>';
+  document.querySelectorAll("[data-remove]").forEach(btn=>btn.addEventListener("click",()=>{
+    const id=btn.dataset.remove;
+    if(!confirm("¿Retirar este formato de la biblioteca? Esto no elimina la plantilla original del proyecto ni los archivos ya descargados."))return;
+    if(baseFormats.some(x=>x[0]===id)){const r=getRemoved();if(!r.includes(id))r.push(id);localStorage.setItem(libraryKey,JSON.stringify(r));}
+    else {localStorage.setItem(customKey,JSON.stringify(getCustom().filter(x=>x.id!==id)));}
+    renderFormats();
   }));
 }
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-$("addRecord").addEventListener("click",async()=>{
-  const operator=$("operator").value.trim(), color=$("color").value.trim(), date=$("date").value;
-  if(!operator||!color||!date){alert("Completa fecha, color y nombre del operario.");return;}
-  const values={}; let hasData=false, invalid=false;
-  sizes.forEach(s=>{
-    const int=Number(document.querySelector(`.int[data-size="${s}"]`)?.value||0);
-    const bad=Number(document.querySelector(`.bad[data-size="${s}"]`)?.value||0);
-    if(int>0||bad>0)hasData=true;
-    if(bad>int)invalid=true;
-    values[s]={int,bad,good:int-bad};
-  });
-  if(!hasData){alert("Ingresa al menos una cantidad de inyectadas.");return;}
-  if(invalid){alert("La cantidad de malas no puede ser mayor que las inyectadas.");return;}
-  const newRecord = {product:$("product").value.trim(),lot:$("lot").value.trim(),date,shift:$("shift").value,color,operator,values,sizes:[...sizes],createdAt:serverTimestamp()};
-  const addButton = $("addRecord");
-  addButton.disabled = true;
-  try {
-    await addDoc(recordsCollection, newRecord);
-    $("operator").value="";document.querySelectorAll(".int,.bad").forEach(e=>e.value="");updateGoods();$("operator").focus();
-  } catch (error) { console.error(error); alert("No se pudo guardar en la nube. Verifica tu conexión y las reglas de Firestore."); }
-  finally { addButton.disabled = false; }
-});
-$("clearInputs").addEventListener("click",()=>{$("operator").value="";document.querySelectorAll(".int,.bad").forEach(e=>e.value="");updateGoods();});
-$("clearAll").addEventListener("click",async()=>{
-  if (!records.length || !confirm("¿Eliminar TODOS los registros compartidos de producción? Esta acción afecta a todos los usuarios y no se puede deshacer.")) return;
-  try {
-    const snapshot = await getDocs(recordsCollection);
-    const batch = writeBatch(db);
-    snapshot.docs.forEach(item => batch.delete(item.ref));
-    await batch.commit();
-  } catch (error) { console.error(error); alert("No se pudieron eliminar todos los registros. Inténtalo de nuevo."); }
-});
-$("exportExcel").addEventListener("click", async ()=>{
-  if(!records.length){alert("Primero agrega al menos un registro.");return;}
-  if(typeof ExcelJS==="undefined"){alert("No se pudo cargar ExcelJS. Revisa tu conexión a internet.");return;}
-  const allSizes=[...new Set(records.flatMap(r=>r.sizes||Object.keys(r.values)))].sort(compareSizes);
-  const wb=new ExcelJS.Workbook();wb.creator="KROKICOL";wb.subject="Control de producción";
-  const ws=wb.addWorksheet("Producción",{views:[{state:"frozen",xSplit:5,ySplit:4,showGridLines:false}]});
-  const lastCol=5+allSizes.length*3+3;
-  const shifts={"MAÑANA":"FF92D050","TARDE":"FFFFC000","NOCHE":"FF4472C4"};
-  const border={top:{style:"thin",color:{argb:"FF9BA9A2"}},bottom:{style:"thin",color:{argb:"FF9BA9A2"}},left:{style:"thin",color:{argb:"FF9BA9A2"}},right:{style:"thin",color:{argb:"FF9BA9A2"}}};
-  ws.mergeCells(1,1,2,lastCol);let title=ws.getCell(1,1);
-  title.value=`${(records[0].product||"REGISTRO DE PRODUCCIÓN").toUpperCase()}  -  LOTE ${records[0].lot||"SIN LOTE"}`;
-  title.font={name:"Arial",size:16,bold:true,color:{argb:"FFFFFFFF"}};title.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF1687B8"}};title.alignment={vertical:"middle",horizontal:"center"};ws.getRow(1).height=25;ws.getRow(2).height=15;
-  [["N.º",1],["TURNO",2],["FECHA",3],["COLOR",4],["OPERARIO",5]].forEach(([v,c])=>{ws.mergeCells(3,c,4,c);ws.getCell(3,c).value=v;});
-  let c=6;allSizes.forEach(size=>{ws.mergeCells(3,c,3,c+2);ws.getCell(3,c).value=String(size);ws.getCell(4,c).value="INY";ws.getCell(4,c+1).value="BUENO";ws.getCell(4,c+2).value="MALO";c+=3;});
-  ws.mergeCells(3,c,3,c+2);ws.getCell(3,c).value="TOTAL";ws.getCell(4,c).value="INY";ws.getCell(4,c+1).value="BUENO";ws.getCell(4,c+2).value="MALO";
-  for(let r=3;r<=4;r++){ws.getRow(r).height=22;for(let x=1;x<=lastCol;x++){let q=ws.getCell(r,x);q.fill={type:"pattern",pattern:"solid",fgColor:{argb:r===3?"FF1687B8":"FFD9EAF2"}};q.font={name:"Arial",size:10,bold:true,color:{argb:r===3?"FFFFFFFF":"FF18332D"}};q.alignment={vertical:"middle",horizontal:"center",wrapText:true};q.border=border;}}
-  records.forEach((rec,i)=>{const r=5+i,fill=shifts[rec.shift]||"FFFFFFFF";let x=6,ti=0,tb=0,tm=0;[i+1,rec.shift,new Date(Number(rec.date.slice(0,4)),Number(rec.date.slice(5,7))-1,Number(rec.date.slice(8,10))),rec.color,rec.operator].forEach((v,j)=>ws.getCell(r,j+1).value=v);ws.getCell(r,3).numFmt="dd/mm/yyyy";allSizes.forEach(size=>{const v=rec.values[size]||{int:0,good:0,bad:0};ws.getCell(r,x).value=Number(v.int||0);ws.getCell(r,x+1).value=Number(v.good||0);ws.getCell(r,x+2).value=Number(v.bad||0);ti+=Number(v.int||0);tb+=Number(v.good||0);tm+=Number(v.bad||0);x+=3;});ws.getCell(r,x).value=ti;ws.getCell(r,x+1).value=tb;ws.getCell(r,x+2).value=tm;ws.getRow(r).height=21;for(let k=1;k<=lastCol;k++){let q=ws.getCell(r,k);q.fill={type:"pattern",pattern:"solid",fgColor:{argb:fill}};q.font={name:"Arial",size:10,color:{argb:"FF1F2926"}};q.alignment={vertical:"middle",horizontal:k===4||k===5?"left":"center"};q.border=border;}for(let k=8;k<lastCol;k+=3){ws.getCell(r,k).font={name:"Arial",size:10,bold:true,color:{argb:"FF176B3A"}};ws.getCell(r,k+1).font={name:"Arial",size:10,color:{argb:"FFB04438"}};}for(let k=lastCol-2;k<=lastCol;k++){ws.getCell(r,k).font={name:"Arial",size:10,bold:true,color:{argb:"FF18332D"}};ws.getCell(r,k).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFE8F0EC"}};}});
-  const totalRow=5+records.length;ws.mergeCells(totalRow,1,totalRow,5);ws.getCell(totalRow,1).value="TOTAL";
-  const letter=n=>{let out="";while(n){const z=(n-1)%26;out=String.fromCharCode(65+z)+out;n=Math.floor((n-1)/26);}return out;};
-  for(let k=6;k<=lastCol;k++)ws.getCell(totalRow,k).value={formula:`SUM(${letter(k)}5:${letter(k)}${totalRow-1})`};
-  ws.getRow(totalRow).height=24;for(let k=1;k<=lastCol;k++){let q=ws.getCell(totalRow,k);q.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFD9EAD3"}};q.font={name:"Arial",size:10,bold:true,color:{argb:"FF18332D"}};q.alignment={vertical:"middle",horizontal:"center"};q.border=border;}
-  [7,13,14,20,20].forEach((w,i)=>ws.getColumn(i+1).width=w);for(let k=6;k<=lastCol;k++)ws.getColumn(k).width=11;
-  ws.autoFilter={from:{row:3,column:1},to:{row:4+records.length,column:lastCol}};ws.pageSetup={orientation:"landscape",fitToPage:true,fitToWidth:1,fitToHeight:0,paperSize:ws.PAPER_SIZE_LETTER};ws.headerFooter.oddFooter="KROKICOL · Página &P de &N";
-  const sum=wb.addWorksheet("Resumen",{views:[{showGridLines:false}]});sum.mergeCells("A1:D1");sum.getCell("A1").value="RESUMEN GENERAL DE PRODUCCIÓN";sum.getCell("A1").font={bold:true,size:15,color:{argb:"FFFFFFFF"}};sum.getCell("A1").fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF1687B8"}};sum.addRow(["Producto",records[0].product||""]);sum.addRow(["Lote",records[0].lot||""]);sum.addRow([]);const hdr=sum.addRow(["TALLA","INY","BUENO","MALO"]);hdr.eachCell(q=>{q.font={bold:true,color:{argb:"FFFFFFFF"}};q.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF1687B8"}};});let totals=[0,0,0];allSizes.forEach(size=>{let a=0,b=0,d=0;records.forEach(rec=>{const v=rec.values[size]||{};a+=Number(v.int||0);b+=Number(v.good||0);d+=Number(v.bad||0);});totals[0]+=a;totals[1]+=b;totals[2]+=d;sum.addRow([size,a,b,d]);});const rr=sum.addRow(["TOTAL",...totals]);rr.eachCell(q=>{q.font={bold:true};q.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFD9EAD3"}};});sum.columns=[{width:22},{width:18},{width:18},{width:18}];
-  const buffer=await wb.xlsx.writeBuffer();const blob=new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`KROKICOL_Produccion_${(records[0].lot||"lote").replace(/[^a-z0-9_-]/gi,"_")}.xlsx`;a.click();URL.revokeObjectURL(url);
-});
-$("sizes").value = confirmedSizes.join(", ");renderSizePicker();renderSizeInputs();renderRecords();
+function resetBlankFormats(){const input=$("blankLotSearch");input.value="";$("blankLotMessage").textContent="Escribe el lote para consultar su programación.";$("blankFormatGrid").innerHTML='<p class="muted">Los formatos aparecerán cuando selecciones un lote.</p>';}
+function findProgramByLot(value){const q=String(value||"").trim().toLocaleLowerCase("es");if(!q)return null;return getPrograms().find(p=>String(p.lot||"").trim().toLocaleLowerCase("es")===q)||null;}
+function renderBlankFormats(){
+  const lot=$("blankLotSearch").value.trim();
+  const program=findProgramByLot(lot);
+  const grid=$("blankFormatGrid");
+  if(!lot){$("blankLotMessage").textContent="Escribe el lote para consultar su programación.";grid.innerHTML='<p class="muted">Los formatos aparecerán cuando selecciones un lote.</p>';return;}
+  if(!program){$("blankLotMessage").textContent="No encontramos ese lote. Verifica el número o guarda primero su programación en este navegador.";grid.innerHTML="";return;}
+  const chosen=BLANK_FORMATS.filter(([id])=>(program.formats||[]).includes(id));
+  $("blankLotMessage").textContent=`Lote ${program.lot} · ${program.reference} · ${chosen.length} formato(s) seleccionado(s)`;
+  grid.innerHTML=chosen.length?chosen.map(([id,name])=>`<article class="format-item blank-format-item" data-blank-preview="${id}" tabindex="0" role="button" aria-label="Ver vista previa de ${escapeHtml(name)}"><div class="format-file-icon">▤</div><div class="format-meta"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(program.reference)} · Lote ${escapeHtml(program.lot)} · Producción en blanco</small></div><div class="format-actions"><button class="button outline small-button" type="button" data-blank-preview-button="${id}">Ver formato</button><button class="button primary small-button" type="button" data-blank-download="${id}">Descargar Excel</button></div></article>`).join(""):'<p class="muted">Este lote no tiene áreas seleccionadas en su programación.</p>';
+  grid.querySelectorAll("[data-blank-preview-button]").forEach(btn=>btn.addEventListener("click",e=>{e.stopPropagation();openBlankPreview(program,btn.dataset.blankPreviewButton).catch(err=>{console.error(err);alert("No se pudo preparar la vista previa de este formato.");});}));
+  grid.querySelectorAll("[data-blank-preview]").forEach(card=>{card.addEventListener("click",e=>{if(e.target.closest("button"))return;openBlankPreview(program,card.dataset.blankPreview).catch(err=>{console.error(err);alert("No se pudo preparar la vista previa de este formato.");});});card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openBlankPreview(program,card.dataset.blankPreview).catch(err=>{console.error(err);alert("No se pudo preparar la vista previa de este formato.");});}});});
+  grid.querySelectorAll("[data-blank-download]").forEach(btn=>btn.addEventListener("click",e=>{e.stopPropagation();downloadBlankAreaExcel(program,btn.dataset.blankDownload).catch(err=>{console.error(err);alert("No se pudo generar el formato. Comprueba que la plantilla esté disponible.");});}));
+}
+function setCell(ws,cell,value){const old=ws[cell]||{};ws[cell]={...old,t:typeof value==="number"?"n":"s",v:value};}
+async function buildBlankAreaWorkbook(d,area){
+  if(!window.XLSX)throw Error("No está disponible la herramienta Excel");
+  const meta=BLANK_FORMATS.find(x=>x[0]===area);if(!meta)throw Error("Formato no válido");
+  const response=await fetch(meta[2]);if(!response.ok)throw Error("Plantilla no encontrada");
+  const wb=XLSX.read(await response.arrayBuffer(),{type:"array",cellStyles:true});
+  const ws=wb.Sheets[wb.SheetNames[0]];
+  // Al reemplazar el valor se conserva el estilo original de cada celda.
+  const put=(cell,val)=>setCell(ws,cell,val);
+  const blank=cell=>setCell(ws,cell,"");
+  const title=meta[1].replace(/^\d+\.\s*/,"").toUpperCase();
+  put("A1",`${title} - ${d.reference} - LOTE ${d.lot}`);
+  put("A2",`FECHA DE INICIO: ${d.startDate||""}`);
+  put("G2",`FECHA DE FINALIZACIÓN: ${d.endDate||""}`);
 
+  const colors=(d.colors||[]).slice(0,5);
+  const isPlanta=area==="planta";
+  const isCapellada=area==="capellada";
+  const isCorreas=area==="correas";
+  const isEmpaque=area==="empaque";
+  const isPegue=area==="pegue";
+  const isLinea=area==="linea";
+  const isFourRow=isPegue||isLinea;
+  const colorRow=i=>isPlanta?6+i*2:5+i*(isFourRow?4:2);
+  const programRow=i=>isPlanta?5+i*2:5+i*(isFourRow?4:2);
+  const programCol=isPlanta?"B":"C";
+  // Los encabezados de estaciones y tallas se dejan vacíos para que el operario los diligencie a mano.
+  if(isPlanta){
+    for(const cell of ["B3","D3","F3","H3","J3","L3",...Array.from({length:12},(_,i)=>`${XLSX.utils.encode_col(i+1)}4`)])blank(cell);
+  }else{
+    for(const cell of ["C3","E3","G3","I3","K3","M3"])blank(cell);
+  }
+  const programValues=isCapellada?(d.capellada||[]):isCorreas?(d.correas||[]):null;
+  const totalCol=isPlanta?"N":"O";
 
-
-/* =================================
-   MODULO LINEA - FORMATO M15 PG
-================================= */
-
-let lineColors = [
-  $("lineColor0")?.value || "Negro Rojo",
-  $("lineColor1")?.value || "Negro Verde",
-  $("lineColor2")?.value || "Azul Rojo",
-  $("lineColor3")?.value || "Azul Verde"
-];
-
-let lineSizes = [];
-
-// =====================================
-// SELECTOR DE TALLAS DEL MODULO LINEA
-// =====================================
-
-let draftLineSizes = [];
-
-const lineSizeModal = $("lineSizeModal");
-const lineSizeOptions = $("lineSizeOptions");
-const lineSelectedSizes = $("lineSelectedSizes");
-const lineSizesInput = $("lineSizes");
-
-
-function renderLineSizePicker() {
-  const normalContainer = $("lineNormalSizes");
-  const specialContainer = $("lineSpecialSizes");
-  const selectedContainer = $("lineSelectedSizes");
-
-  if (!normalContainer || !specialContainer || !selectedContainer) return;
-
-  normalContainer.innerHTML = "";
-  specialContainer.innerHTML = "";
-  selectedContainer.innerHTML = "";
-
-  // Crear tallas normales y especiales
-  for (let size = 20; size <= 45; size++) {
-    [
-      { value: String(size), container: normalContainer },
-      { value: `${size}*`, container: specialContainer }
-    ].forEach(({ value, container }) => {
-      const button = document.createElement("button");
-
-      button.type = "button";
-      button.className = "size-option";
-      button.textContent = value;
-
-      if (draftLineSizes.includes(value)) {
-        button.classList.add("selected");
-      }
-
-      button.addEventListener("click", () => {
-  draftLineSizes.push(value);
-
-  draftLineSizes.sort((a, b) => {
-    const specialA = a.endsWith("*");
-    const specialB = b.endsWith("*");
-
-    if (specialA !== specialB) {
-      return specialA ? 1 : -1;
+  for(let i=0;i<5;i++){
+    const cr=colorRow(i),pr=programRow(i);
+    if(i<colors.length){
+      const color=colors[i];
+      put(`A${cr}`,color.name||`COLOR ${i+1}`);
+      // Solo se imprime el valor de programación en la primera casilla de cantidad.
+      const value=programValues?programValues[i]:color.programming;
+      if(value!==undefined&&value!==null&&String(value).trim()!=="")put(`${programCol}${pr}`,Number.isFinite(Number(value))?Number(value):String(value));
+      else blank(`${programCol}${pr}`);
+    }else{
+      blank(`A${cr}`);
+      if(!isPlanta)blank(`B${pr}`);
+      blank(`${programCol}${pr}`);
     }
-
-    return parseInt(a) - parseInt(b);
-  });
-
-  renderLineSizePicker();
-});
-
-      container.appendChild(button);
-    });
+    // Los totales se diligencian manualmente en planta y en las demás áreas.
+    blank(`${totalCol}${pr}`);
+    if(isCapellada||isCorreas||isEmpaque)blank(`O${pr+1}`);
+    if(isPegue||isLinea){
+      // Inyectadas, averiados y buenos quedan completamente vacíos.
+      for(let r=pr+1;r<=pr+3;r++){
+        for(const col of ["B","C","E","G","I","K","M","O"])blank(`${col}${r}`);
+      }
+    }
   }
 
-  // Mostrar selecciones individuales
-  draftLineSizes.forEach((size, index) => {
-    const chip = document.createElement("button");
-
-    chip.type = "button";
-    chip.className = "line-size-chip";
-    chip.textContent = `${size} ×`;
-
-    chip.addEventListener("click", () => {
-      draftLineSizes.splice(index, 1);
-      renderLineSizePicker();
-    });
-
-    selectedContainer.appendChild(chip);
-  });
-
-  const counter = $("lineSelectedCount");
-
-  if (counter) {
-    counter.textContent = `${draftLineSizes.length} seleccionadas`;
+  // Dejar vacías las celdas de totales generales, sin tocar bordes, rellenos ni encabezados.
+  if(isPlanta){for(let c=2;c<=14;c++)blank(`${XLSX.utils.encode_col(c-1)}15`);}
+  else{
+    for(let c=3;c<=15;c++)blank(`${XLSX.utils.encode_col(c-1)}15`);
   }
+  return wb;
 }
-
-
-// Abrir ventana
-$("openLineSizePicker")?.addEventListener("click", () => {
-  draftLineSizes = [...lineSizes];
-  renderLineSizePicker();
-  lineSizeModal.hidden = false;
-});
-
-// Cerrar sin guardar cambios
-function closeLineSizePicker() {
-  lineSizeModal.hidden = true;
+async function downloadBlankAreaExcel(d,area){const wb=await buildBlankAreaWorkbook(d,area);const meta=BLANK_FORMATS.find(x=>x[0]===area);const formatName=meta[1].replace(/^\d+\.\s*/,"");XLSX.writeFile(wb,formatDownloadName(d.reference,d.lot,formatName),{cellStyles:true});}
+let blankPreviewProgram=null,blankPreviewArea=null;
+async function openBlankPreview(program,area){
+  const meta=BLANK_FORMATS.find(x=>x[0]===area);if(!meta)throw Error("Formato no válido");
+  $("blankPreviewTitle").textContent=meta[1];
+  $("blankPreviewSubtitle").textContent=`${program.reference} · Lote ${program.lot}`;
+  $("blankPreviewContent").innerHTML='<p class="muted">Preparando vista previa…</p>';
+  blankPreviewProgram=program;blankPreviewArea=area;
+  $("blankPreviewModal").hidden=false;document.body.classList.add("modal-open");
+  const wb=await buildBlankAreaWorkbook(program,area);const ws=wb.Sheets[wb.SheetNames[0]];
+  const html=XLSX.utils.sheet_to_html(ws,{header:"",footer:"",editable:false});
+  $("blankPreviewContent").innerHTML=html;
+  const table=$("blankPreviewContent").querySelector("table");if(table)table.classList.add("preview-sheet-table");
 }
+function closeBlankPreview(){$("blankPreviewModal").hidden=true;document.body.classList.remove("modal-open");$("blankPreviewContent").innerHTML="";blankPreviewProgram=null;blankPreviewArea=null;}
+$("closeBlankPreview").addEventListener("click",closeBlankPreview);
+$("blankPreviewModal").addEventListener("click",e=>{if(e.target.id==="blankPreviewModal")closeBlankPreview();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("blankPreviewModal").hidden)closeBlankPreview();});
+$("downloadFromPreview").addEventListener("click",()=>{if(blankPreviewProgram&&blankPreviewArea)downloadBlankAreaExcel(blankPreviewProgram,blankPreviewArea).catch(err=>{console.error(err);alert("No se pudo generar el formato.");});});
+$("blankLotSearch").addEventListener("input",renderBlankFormats);
+$("blankFormatsBack").addEventListener("click",showHome);
 
-$("closeLineSizePicker")?.addEventListener(
-  "click",
-  closeLineSizePicker
-);
-
-$("cancelLineSizePicker")?.addEventListener(
-  "click",
-  closeLineSizePicker
-);
-
-$("lineSizeModalBackdrop")?.addEventListener(
-  "click",
-  closeLineSizePicker
-);
-
-// Confirmar selección
-$("confirmLineSizePicker")?.addEventListener("click", () => {
-  if (draftLineSizes.length === 0) {
-    alert("Selecciona al menos una talla.");
+// ÁREAS DE PRODUCCIÓN: primera etapa de navegación por lote y despliegue de formatos.
+const AREA_FORMAT_NAMES = Object.fromEntries(FORMAT_OPTIONS);
+let expandedProductionLotId = null;
+function renderProductionAreaLots(){
+  const host=$("areasLotList");
+  if(!host)return;
+  const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));
+  if(!lots.length){
+    host.innerHTML='<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Primero crea y guarda un lote en Programación.</span></div>';
     return;
   }
+  host.innerHTML=lots.map(p=>{
+    const formats=Array.isArray(p.formats)?p.formats:[];
+    const expanded=expandedProductionLotId===p.id;
+    const sizes=programSizes(p);
+    const colors=(p.colors||[]).length;
+    return `<article class="production-lot-card ${expanded?'is-expanded':''}">
+      <button class="production-lot-trigger" type="button" data-production-lot="${escapeHtml(p.id)}" aria-expanded="${expanded}">
+        <span class="production-lot-main"><strong>${escapeHtml(p.reference||'Sin referencia')} - ${escapeHtml(p.lot||'Sin lote')}</strong><small>${escapeHtml(sizes.join(', ')||'Sin tallas')} · ${colors} color(es) · ${formats.length} formato(s)</small></span>
+        <span class="production-lot-action">${expanded?'Cerrar ↑':'Ver áreas →'}</span>
+      </button>
+      ${expanded?renderProductionAreaFormatList(p):''}
+    </article>`;
+  }).join('');
+  host.querySelectorAll('[data-production-lot]').forEach(button=>button.addEventListener('click',()=>{
+    const id=button.dataset.productionLot;
+    expandedProductionLotId=expandedProductionLotId===id?null:id;
+    renderProductionAreaLots();
+  }));
+  if(expandedProductionLotId){const active=getPrograms().find(x=>x.id===expandedProductionLotId);if(active)attachProductionFormatHandlers(active);}
+}
+function productionAreaFormats(program){
+  const selected=Array.isArray(program.formats)?program.formats:[],hasPegue=selected.includes('pegue'),hasLinea=selected.includes('linea');
+  return selected.flatMap(id=>id==='empaque'?(hasPegue&&hasLinea?['empaque_pegue','empaque_linea']:hasPegue?['empaque_pegue']:hasLinea?['empaque_linea']:['empaque']):[id]);
+}
+function renderProductionAreaFormatList(program){
+  const formats=productionAreaFormats(program);
+  if(!formats.length)return '<div class="production-area-empty">Este lote no tiene formatos seleccionados en Programación.</div>';
+  return `<div class="production-area-formats"><div class="production-area-formats-heading"><strong>Formatos programados</strong><span>Orden de Programación</span></div>${formats.map((id,index)=>{const names={empaque_pegue:'Empaque de Pegue',empaque_linea:'Empaque de Línea'};const name=names[id]||AREA_FORMAT_NAMES[id]||id,configured=['capellada','correas','planta','pegue','linea','empaque_pegue','empaque_linea'].includes(id);return `<div class="production-area-format-row ${configured?'is-clickable':''}" ${configured?`role="button" tabindex="0" data-production-format="${id}" data-program-id="${escapeHtml(program.id)}"`:''}><span class="production-area-format-number">${index+1}</span><span class="production-area-format-name">${escapeHtml(name)}</span><span class="production-area-format-status">${configured?'Abrir formato →':'Pendiente de configurar'}</span></div>${configured?`<section class="production-format-detail" id="productionFormatDetail-${escapeHtml(program.id)}-${id}" hidden></section>`:''}`}).join('')}<div class="production-area-bulk-actions"><button class="button primary" type="button" data-download-all-formats="${escapeHtml(program.id)}">↓ Descargar todo (.xlsx)</button><span>Un solo Excel con todos los formatos seleccionados del lote</span></div></div>`;
+}
+function attachProductionFormatHandlers(program){
+  productionAreaFormats(program).forEach(format=>{
+    const card=$('areasLotList')?.querySelector(`[data-program-id="${CSS.escape(program.id)}"][data-production-format="${format}"]`);if(!card)return;
+    const toggle=()=>{const detail=$(`productionFormatDetail-${program.id}-${format}`),opening=detail.hidden;detail.hidden=!opening;card.classList.toggle('is-active',opening);if(opening&&!detail.dataset.ready){if(format==='capellada')renderCapelladaEditor(program,detail);else if(format==='correas')renderCorreasEditor(program,detail);else if(format==='planta')renderPlantaEditor(program,detail);else if(format==='pegue'||format==='linea')renderPegueLineaEditor(program,detail,format);else if(format==='empaque_pegue')renderEmpaqueEditor(program,detail,'pegue');else if(format==='empaque_linea')renderEmpaqueEditor(program,detail,'linea');else detail.innerHTML='<p class="capellada-warning">Selecciona Pegue o Línea en Programación para definir el origen de Empaque.</p>';detail.dataset.ready=format}};
+    card.addEventListener('click',toggle);card.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}});
+  });
+  const bulkButton=$('areasLotList')?.querySelector(`[data-download-all-formats="${CSS.escape(program.id)}"]`);
+  if(bulkButton)bulkButton.addEventListener('click',()=>downloadAllProductionFormats(program,bulkButton));
+}
+$("areasBack").addEventListener("click",showHome);
 
-  lineSizes = [...draftLineSizes];
-
-  if (lineSizesInput) {
-    lineSizesInput.value = lineSizes.join(", ");
-  }
-
-  closeLineSizePicker();
-
-  // Actualizar las tres hojas de Línea
-  renderLineTable();
-});
-
-
-// Actualizar el nombre de la referencia seleccionada
-function updateLineReferenceDisplay() {
-  const reference = $("lineReference")?.value || "M15 PG";
-
-  if ($("lineReferenceTitle")) {
-    $("lineReferenceTitle").textContent = reference;
-  }
-
-  if ($("lineFormatName")) {
-    $("lineFormatName").textContent = reference;
-  }
+// CAPELLADA: captura local por lote, visor y descarga individual desde la plantilla oficial.
+const CAPELLADA_KEY="kroki_produccion_capellada_v1";
+function getCapelladaData(){try{return JSON.parse(localStorage.getItem(CAPELLADA_KEY)||"{}")}catch{return {}}}
+function saveCapelladaData(data){localStorage.setItem(CAPELLADA_KEY,JSON.stringify(data))}
+function capelladaDefaults(program){
+  const saved=getCapelladaData()[program.id]||{};
+  // Capellada consolida tallas repetidas conservando el orden en que fueron programadas.
+  const baseSizes=[...new Set(programSizes(program).map(String))].slice(0,6);
+  const oldOrder=Array.isArray(saved.sizeOrder)?saved.sizeOrder.map(String):[];
+  const sizeOrder=oldOrder.length
+    ? [...new Set(oldOrder.filter(x=>baseSizes.includes(x)))].slice(0,6)
+    : [...baseSizes];
+  baseSizes.forEach(x=>{if(!sizeOrder.includes(x))sizeOrder.push(x)});
+  const colors=(program.colors||[]).slice(0,5);
+  // Si había columnas duplicadas guardadas, suma sus cantidades en la talla consolidada.
+  const totals=colors.map((_,i)=>sizeOrder.map(size=>{
+    if(!oldOrder.length)return saved.totals?.[i]?.[sizeOrder.indexOf(size)]??"";
+    const values=oldOrder.map((oldSize,j)=>oldSize===size?saved.totals?.[i]?.[j]:"").filter(v=>v!==""&&v!==null&&v!==undefined);
+    if(!values.length)return "";
+    return values.reduce((sum,v)=>sum+(Number(v)||0),0);
+  }));
+  return {startDate:saved.startDate??program.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??program.endDate??"",endShift:saved.endShift??"",sizeOrder,totals,bottom:saved.bottom||Array.from({length:3},(_,i)=>({masterColor:`MASTER COLOR ${i+1}`,kind:"Copa",copaTapa:"",transparentName:"TRANSPARENTE",bultos:""})),savedAt:saved.savedAt||null};
+}
+function renderCapelladaEditor(program,host){
+  const colors=(program.colors||[]).slice(0,5),state=capelladaDefaults(program),sizes=state.sizeOrder;
+  const overflow=(program.colors||[]).length>5||new Set(programSizes(program).map(String)).size>6;
+  host.innerHTML=`<div class="capellada-editor">
+    <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>TPU CAPELLADA</h3><p class="muted">${escapeHtml(program.reference)} · Lote ${escapeHtml(program.lot)}</p></div><span class="capellada-save-state" id="capelladaSaveState-${escapeHtml(program.id)}">${state.savedAt?'Guardado':'Sin guardar'}</span></div>
+    ${overflow?'<p class="capellada-warning">La plantilla guía admite hasta 5 colores y 6 tallas. Se mostrarán los primeros espacios disponibles.</p>':''}
+    <div class="capellada-meta-grid"><label>Fecha de inicio<input type="date" id="cap-start-date" value="${escapeHtml(state.startDate)}"></label><label>Turno de inicio<input id="cap-start-shift" type="text" placeholder="Ej. Mañana" value="${escapeHtml(state.startShift)}"></label><label>Fecha de finalización<input type="date" id="cap-end-date" value="${escapeHtml(state.endDate)}"></label><label>Turno de finalización<input id="cap-end-shift" type="text" placeholder="Ej. Tarde" value="${escapeHtml(state.endShift)}"></label></div>
+    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>La programación se carga automáticamente; los totales por talla se escriben manualmente. Puedes cambiar el orden de las tallas desde sus encabezados.</span></div></div>
+    <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${sizes.map((z,j)=>`<th><select class="cap-size-select" data-cap-size-index="${j}" aria-label="Cambiar talla ${escapeHtml(z)}">${[...new Set(programSizes(program).map(String))].slice(0,6).map(opt=>`<option value="${escapeHtml(opt)}" ${String(opt)===String(z)?'selected':''}>${escapeHtml(opt)}</option>`).join('')}</select></th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${colors.map((color,i)=>`<tr class="cap-program-row"><th rowspan="2">${escapeHtml(color.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${sizes.map(()=>`<td class="cap-program-value">${escapeHtml(program.capellada?.[i]??color.programming??'')}</td>`).join('')}<td class="cap-na">N/A</td></tr><tr class="cap-total-row"><th>TOTAL</th>${sizes.map((z,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-cap-total-color="${i}" data-cap-total-size="${j}" aria-label="Total ${escapeHtml(color.name||`color ${i+1}`)} talla ${escapeHtml(z)}" value="${escapeHtml(state.totals[i]?.[j]??'')}"></td>`).join('')}<td class="cap-color-total" data-cap-color-total="${i}">0</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${sizes.map((z,j)=>`<td data-cap-size-total="${j}">0</td>`).join('')}<td data-cap-grand-total>0</td></tr></tfoot></table></div>
+    <div class="capellada-bottom-title"><strong>CONTROL DE MASTER COLOR, COPA/TAPA Y BULTOS</strong><span>Agrega los master color que necesites.</span></div>
+    <div class="capellada-bottom-grid">${state.bottom.map((item,i)=>`<section class="capellada-bottom-card"><div class="cap-master-card-heading"><strong>Master color ${i+1}</strong>${i>=3?`<button type="button" class="button small secondary" data-cap-remove-master="${i}">Quitar</button>`:''}</div><label>Nombre del master color<input type="text" data-cap-bottom="${i}" data-field="masterColor" value="${escapeHtml(item.masterColor||'')}" placeholder="Nombre del master color"></label><label>Tipo<select data-cap-bottom="${i}" data-field="kind"><option value="Copa" ${item.kind==='Copa'?'selected':''}>Copa</option><option value="Tapa" ${item.kind==='Tapa'?'selected':''}>Tapa</option></select></label><label>Cantidad de Copa/Tapa<input type="number" min="0" step="1" data-cap-bottom="${i}" data-field="copaTapa" value="${escapeHtml(item.copaTapa??'')}"></label><label>Nombre de transparente<input type="text" data-cap-bottom="${i}" data-field="transparentName" value="${escapeHtml(item.transparentName??'TRANSPARENTE')}"></label><label>Cantidad de bultos transparentes<input type="number" min="0" step="1" data-cap-bottom="${i}" data-field="bultos" value="${escapeHtml(item.bultos??'')}"></label></section>`).join('')}</div>
+    <button class="button secondary cap-add-master" type="button" id="addCapMaster-${escapeHtml(program.id)}">+ Agregar master color</button>
+    <div class="capellada-actions"><button class="button primary" type="button" id="saveCapellada-${escapeHtml(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="previewCapellada-${escapeHtml(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="downloadCapellada-${escapeHtml(program.id)}">↓ Descargar Capellada (.xlsx)</button></div>
+    <div class="capellada-preview" id="capelladaPreview-${escapeHtml(program.id)}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa del registro actual</span></div><div class="preview-sheet-wrap" id="capelladaPreviewContent-${escapeHtml(program.id)}"></div></div>
+  </div>`;
+  const updateTotals=()=>{const totals=colors.map((_,i)=>sizes.map((_,j)=>Number(host.querySelector(`[data-cap-total-color="${i}"][data-cap-total-size="${j}"]`)?.value)||0));totals.forEach((row,i)=>{const cell=host.querySelector(`[data-cap-color-total="${i}"]`);if(cell)cell.textContent=row.reduce((a,b)=>a+b,0).toLocaleString('es-CO')});sizes.forEach((_,j)=>{const cell=host.querySelector(`[data-cap-size-total="${j}"]`);if(cell)cell.textContent=totals.reduce((sum,row)=>sum+(row[j]||0),0).toLocaleString('es-CO')});const grand=totals.flat().reduce((a,b)=>a+b,0);const cell=host.querySelector('[data-cap-grand-total]');if(cell)cell.textContent=grand.toLocaleString('es-CO')};
+  host.querySelectorAll('[data-cap-total-color]').forEach(el=>el.addEventListener('input',updateTotals));updateTotals();
+  const collect=()=>({startDate:$('cap-start-date').value,startShift:$('cap-start-shift').value.trim(),endDate:$('cap-end-date').value,endShift:$('cap-end-shift').value.trim(),sizeOrder:[...sizes],totals:colors.map((_,i)=>sizes.map((_,j)=>host.querySelector(`[data-cap-total-color="${i}"][data-cap-total-size="${j}"]`)?.value??'')),bottom:Array.from(host.querySelectorAll('.capellada-bottom-card')).map((card,i)=>{const get=field=>card.querySelector(`[data-field="${field}"]`)?.value??'';return{masterColor:get('masterColor'),kind:get('kind'),copaTapa:get('copaTapa'),transparentName:get('transparentName'),bultos:get('bultos')}}),savedAt:new Date().toISOString()});
+  const save=()=>{const all=getCapelladaData(),value=collect();all[program.id]=value;saveCapelladaData(all);const badge=$(`capelladaSaveState-${program.id}`);if(badge)badge.textContent='Guardado';return value};
+  host.querySelectorAll('.cap-size-select').forEach(select=>select.addEventListener('change',()=>{const next=select.value,from=Number(select.dataset.capSizeIndex),to=sizes.indexOf(next);if(to<0||to===from)return;const value=collect();[value.sizeOrder[from],value.sizeOrder[to]]=[value.sizeOrder[to],value.sizeOrder[from]];value.totals.forEach(row=>{[row[from],row[to]]=[row[to],row[from]]});const all=getCapelladaData();all[program.id]=value;saveCapelladaData(all);renderCapelladaEditor(program,host)}));
+  host.querySelectorAll('[data-cap-bottom]').forEach(el=>el.addEventListener('input',()=>{const badge=$(`capelladaSaveState-${program.id}`);if(badge)badge.textContent='Sin guardar'}));
+  host.querySelectorAll('[data-cap-remove-master]').forEach(btn=>btn.addEventListener('click',()=>{const value=collect();value.bottom.splice(Number(btn.dataset.capRemoveMaster),1);const all=getCapelladaData();all[program.id]=value;saveCapelladaData(all);renderCapelladaEditor(program,host)}));
+  $(`addCapMaster-${program.id}`).addEventListener('click',()=>{const value=collect();value.bottom.push({masterColor:`MASTER COLOR ${value.bottom.length+1}`,kind:'Copa',copaTapa:'',transparentName:'TRANSPARENTE',bultos:''});const all=getCapelladaData();all[program.id]=value;saveCapelladaData(all);renderCapelladaEditor(program,host)});
+  const pane=$(`capelladaPreview-${program.id}`),previewButton=$(`previewCapellada-${program.id}`);
+  const refreshPreview=async(value=collect())=>{$(`capelladaPreviewContent-${program.id}`).innerHTML=renderCapelladaPreview(getPrograms().find(x=>x.id===program.id)||program,value);};
+  $(`saveCapellada-${program.id}`).addEventListener('click',async()=>{const value=save();if(!pane.hidden){try{await refreshPreview(value)}catch(err){console.error(err);alert('El registro se guardó, pero no se pudo actualizar el visor.')}}alert('Registro de Capellada guardado para este lote.')});
+  previewButton.addEventListener('click',async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent='Ver Excel';return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent='Ocultar Excel'}catch(err){console.error(err);alert('No se pudo generar el visor de Capellada. Revisa que la plantilla esté disponible.')}});
+  $(`downloadCapellada-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCapelladaWorkbook(program,value);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,'Capellada'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Capellada. Revisa la plantilla y vuelve a intentarlo.')}});
+}
+function renderCapelladaPreview(program,data){
+  const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
+  const esc=escapeHtml,fmt=v=>v===undefined||v===null||v===''?'':Number(v).toLocaleString('es-CO');
+  const colRows=colors.map((c,i)=>{const qty=program.capellada?.[i]??'';const row=data.totals?.[i]||[];const total=row.slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0);return `<tr class="cap-prev-program"><th rowspan="2">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${sizes.map(()=>`<td>${esc(qty)}</td>`).join('')}<td class="na">N/A</td></tr><tr class="cap-prev-total"><th>TOTAL</th>${sizes.map((_,j)=>`<td>${esc(fmt(row[j]))}</td>`).join('')}<td class="sum">${fmt(total)}</td></tr>`}).join('');
+  const sizeTotals=sizes.map((_,j)=>colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0));
+  const bottom=(data.bottom||[]).map((b,i)=>`<section class="cap-prev-master"><div><strong>${esc(b.masterColor||`MASTER COLOR ${i+1}`)}</strong><span>${esc(b.kind||'Copa')}: ${esc(fmt(b.copaTapa)||'0')}</span></div><div><strong>${esc(b.transparentName||'TRANSPARENTE')}</strong><span>BULTOS: ${esc(fmt(b.bultos)||'0')}</span></div></section>`).join('');
+  return `<div class="cap-prev-sheet"><h3>TPU CAPELLADA - ${esc(program.reference||'')} - ${esc(program.lot||'')}</h3><div class="cap-prev-meta"><span>FECHA DE INICIO: ${esc(data.startDate||'')}</span><span>TURNO: ${esc(data.startShift||'')}</span><span>FECHA DE FINALIZACIÓN: ${esc(data.endDate||'')}</span><span>TURNO: ${esc(data.endShift||'')}</span></div><table><thead><tr><th>COLOR</th><th>CONCEPTO</th>${sizes.map(z=>`<th>${esc(z)}</th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${colRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${sizeTotals.map(v=>`<td>${fmt(v)}</td>`).join('')}<td>${fmt(sizeTotals.reduce((a,b)=>a+b,0))}</td></tr></tfoot></table><div class="cap-prev-bottom">${bottom}</div></div>`;
+}
+async function buildCapelladaWorkbook(program,data){
+  program=getPrograms().find(x=>x.id===program.id)||program;
+  if(!window.XLSX)throw Error('No está disponible la herramienta Excel');const response=await fetch('templates/02_1-CAPELLADA.xlsx');if(!response.ok)throw Error('No se encontró la plantilla Capellada');
+  const wb=XLSX.read(await response.arrayBuffer(),{type:'array',cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]],put=(cell,value)=>setCell(ws,cell,value),clear=cell=>put(cell,'');
+  put('A1',`TPU CAPELLADA - ${program.reference} - ${program.lot}`);put('A2',`FECHA DE INICIO: ${data.startDate||''}`);put('D2',`TURNO: ${data.startShift||''}`);put('G2',`FECHA DE FINALIZACIÓN: ${data.endDate||''}`);put('J2',`TURNO: ${data.endShift||''}`);
+  const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6),cols=['C','E','G','I','K','M'];cols.forEach((col,j)=>j<sizes.length?put(`${col}3`,String(sizes[j])):clear(`${col}3`));
+  for(let i=0;i<5;i++){const pr=5+i*2,tr=pr+1;if(i<colors.length){put(`A${pr}`,colors[i].name||`COLOR ${i+1}`);put(`B${pr}`,'PROGRAMACIÓN');put(`B${tr}`,'TOTAL');const qty=program.capellada?.[i]??colors[i].programming??'';cols.forEach((col,j)=>{if(j<sizes.length&&qty!==''&&qty!==null)put(`${col}${pr}`,Number.isFinite(Number(qty))?Number(qty):String(qty));else clear(`${col}${pr}`);const v=data.totals?.[i]?.[j]??'';if(j<sizes.length&&v!=='')put(`${col}${tr}`,Number(v));else clear(`${col}${tr}`)});put(`O${pr}`,'N/A');put(`O${tr}`,(data.totals?.[i]||[]).slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0))}else{for(const col of ['A','B','C','E','G','I','K','M','O']){clear(`${col}${pr}`);clear(`${col}${tr}`)}}}
+  sizes.forEach((_,j)=>put(`${cols[j]}15`,colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0)));for(let j=sizes.length;j<6;j++)clear(`${cols[j]}15`);put('O15',colors.reduce((sum,_,i)=>sum+(data.totals?.[i]||[]).slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0),0));
+  const anchors=[['A18','C18','A21','C21'],['E18','G18','E21','G21'],['I18','K18','I21','K21']];(data.bottom||[]).forEach((item,i)=>{if(i<3){const [master,type,transparent,bulto]=anchors[i];put(master,item.masterColor||`MASTER COLOR ${i+1}`);put(type,`${item.kind||'Copa'}: ${item.copaTapa||0}`);put(transparent,item.transparentName||'TRANSPARENTE');put(bulto,Number(item.bultos)||0)}else{const row=25+(i-3)*6,copyStyle=(from,to)=>{if(ws[from])ws[to]={...ws[from],s:ws[from].s?{...ws[from].s}:undefined};};[['A18',`A${row}`],['C18',`C${row}`],['A21',`A${row+2}`],['C21',`C${row+2}`]].forEach(([from,to])=>copyStyle(from,to));[['A18',`A${row}:B${row+2}`],['C18',`C${row}:D${row+2}`],['A21',`A${row+3}:B${row+5}`],['C21',`C${row+3}:D${row+5}`]].forEach(([from,range])=>{if(!ws['!merges'].some(m=>XLSX.utils.encode_range(m)===range))ws['!merges'].push(XLSX.utils.decode_range(range))});put(`A${row}`,item.masterColor||`MASTER COLOR ${i+1}`);put(`C${row}`,`${item.kind||'Copa'}: ${item.copaTapa||0}`);put(`A${row+3}`,item.transparentName||'TRANSPARENTE');put(`C${row+3}`,Number(item.bultos)||0);ws['!ref']=`A1:P${Math.max(ws['!ref']?XLSX.utils.decode_range(ws['!ref']).e.r+1:23,row+5)}`;}});
+  // Se conserva el formato, los bordes y las combinaciones originales de la plantilla Excel.
+  return wb;
+}
+function applyCapelladaStyles(ws,colorCount=5,masterCount=3){
+  const edge={style:'thin',color:{rgb:'1B1B1B'}},medium={style:'medium',color:{rgb:'1B1B1B'}};
+  const border={top:edge,bottom:edge,left:edge,right:edge};
+  const fill=rgb=>({patternType:'solid',fgColor:{rgb}});
+  const base={font:{name:'Arial',sz:10,color:{rgb:'111111'}},alignment:{horizontal:'center',vertical:'center',wrapText:true},border};
+  const set=(addr,extra={})=>{const old=ws[addr]||{t:'s',v:''};ws[addr]={...old,s:{...base,...extra,border:extra.border||border}}};
+  const range=(r1,c1,r2,c2,extra={})=>{for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)set(XLSX.utils.encode_cell({r:r-1,c:c-1}),extra)};
+  range(1,1,23,16,{});
+  range(1,1,1,16,{fill:fill('FCE5CD'),font:{name:'Arial',sz:15,bold:true,color:{rgb:'1F4E79'}},alignment:{horizontal:'center',vertical:'center'},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  range(2,1,2,12,{font:{name:'Arial',sz:10,bold:true,color:{rgb:'111111'}},alignment:{horizontal:'left',vertical:'center'}});
+  // Encabezados de color, concepto, tallas y total: se colorea toda la celda combinada.
+  range(3,1,4,1,{fill:fill('FFF2CC'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  range(3,2,4,2,{fill:fill('C9DAF8'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let c=3;c<=14;c+=2){const idx=(c-3)/2;range(3,c,4,c+1,{fill:fill(idx%2===0?'FFF2CC':'CFE2F3'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}})}
+  range(3,15,4,16,{fill:fill('D9EAD3'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let i=0;i<5;i++){const r=5+i*2,shade=i%2===1?'FCE5CD':'FFFFFF';range(r,1,r+1,16,{fill:fill(shade)});range(r,2,r,2,{font:{name:'Arial',sz:10,bold:true,color:{rgb:'0563C1'}}});range(r,15,r,16,{fill:fill('E2F0D9'),font:{name:'Arial',sz:10,bold:true,color:{rgb:'0563C1'}}});range(r+1,15,r+1,16,{fill:fill('E2F0D9'),font:{name:'Arial',sz:10,bold:true}});range(r,1,r+1,1,{font:{name:'Arial',sz:10,bold:true}});range(r,2,r+1,2,{font:{name:'Arial',sz:10,bold:true}})}
+  range(15,1,15,16,{fill:fill('D9EAD3'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:edge,right:edge}});
+  // Tres bloques inferiores y sus separaciones; las celdas combinadas conservan su estructura.
+  for(const [c1,c2] of [[1,2],[5,6],[9,10]]){range(18,c1,20,c2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}});range(21,c1,23,c2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}})}
+  for(const [c1,c2] of [[3,4],[7,8],[11,12]]){range(18,c1,20,c2,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}});range(21,c1,23,c2,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}})}
+  if(masterCount>3){for(let i=3;i<masterCount;i++){const row=25+(i-3)*6;range(row,1,row+5,4,{});range(row,1,row+2,2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}});range(row,3,row+2,4,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}});range(row+3,1,row+5,2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}});range(row+3,3,row+5,4,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}})}}
+  // Cada talla ocupa dos columnas combinadas; ambas deben tener ancho real para evitar separadores estrechos en Excel.
+  ws['!cols']=[{wch:16},{wch:20.25},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5}];
+  ws['!rows']=[{hpt:28},{hpt:24},{hpt:25},{hpt:10},...Array(10).fill({hpt:24}),{hpt:22},{hpt:12},{hpt:12},...Array(6).fill({hpt:24})];
+}
+function capelladaStyledPreview(ws){
+  const html=XLSX.utils.sheet_to_html(ws,{header:'',footer:'',editable:false});
+  const css=addr=>{const c=ws[addr],s=c?.s||{},parts=[];if(s.fill?.fgColor?.rgb)parts.push(`background-color:#${s.fill.fgColor.rgb.slice(-6)}`);if(s.font?.bold)parts.push('font-weight:700');if(s.font?.color?.rgb)parts.push(`color:#${s.font.color.rgb.slice(-6)}`);if(s.font?.sz)parts.push(`font-size:${s.font.sz}px`);if(s.alignment?.horizontal)parts.push(`text-align:${s.alignment.horizontal}`);if(s.alignment?.vertical)parts.push(`vertical-align:${s.alignment.vertical==='center'?'middle':s.alignment.vertical}`);parts.push('border:1px solid #222','padding:6px','white-space:normal');return parts.join(';')};
+  return html.replace(/id="sjs-([A-Z]+[0-9]+)"/g,(match,addr)=>`id="sjs-${addr}" style="${css(addr)}"`);
 }
 
-function updateLineSheetTitles() {
-  const reference = $("lineManualReference")?.value.trim() || "";
-  const prefix = $("lineLotPrefix")?.textContent.trim() || "";
-  const sequence = $("lineLotSequence")?.value || "";
 
-  const lot = prefix + String(sequence).padStart(3, "0");
-
-  document.querySelectorAll(".line-title-reference").forEach(element => {
-    element.textContent = reference;
-  });
-
-  document.querySelectorAll(".line-title-lot").forEach(element => {
-    element.textContent = lot;
-  });
+// CORREAS: mismo flujo, tabla y controles que Capellada, con plantilla independiente.
+// CORREAS: captura local por lote, visor y descarga individual desde la plantilla oficial.
+const CORREAS_KEY="kroki_produccion_correas_v1";
+function getCorreasData(){try{return JSON.parse(localStorage.getItem(CORREAS_KEY)||"{}")}catch{return {}}}
+function saveCorreasData(data){localStorage.setItem(CORREAS_KEY,JSON.stringify(data))}
+function correasDefaults(program){
+  const saved=getCorreasData()[program.id]||{};
+  // En Correas cada talla se muestra una sola vez, conservando el orden original.
+  const baseSizes=[...new Set(programSizes(program).map(String))].slice(0,6);
+  const previousOrder=Array.isArray(saved.sizeOrder)?saved.sizeOrder.map(String):baseSizes;
+  const sizeOrder=[...new Set(previousOrder.filter(x=>baseSizes.includes(x)))];
+  baseSizes.forEach(x=>{if(!sizeOrder.includes(x))sizeOrder.push(x)});
+  const colors=(program.colors||[]).slice(0,5);
+  // Si una versión anterior guardó columnas duplicadas, se acumulan en la talla única correspondiente.
+  const totals=colors.map((_,i)=>sizeOrder.map(size=>{
+    const indexes=previousOrder.map((value,j)=>value===size?j:-1).filter(j=>j>=0);
+    const values=indexes.map(j=>saved.totals?.[i]?.[j]).filter(v=>v!==undefined&&v!==null&&v!=="");
+    return values.length?String(values.reduce((sum,v)=>sum+(Number(v)||0),0)):"";
+  }));
+  return {startDate:saved.startDate??program.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??program.endDate??"",endShift:saved.endShift??"",sizeOrder,totals,bottom:saved.bottom||Array.from({length:3},(_,i)=>({masterColor:`MASTER COLOR ${i+1}`,kind:"Copa",copaTapa:"",transparentName:"TRANSPARENTE",bultos:""})),savedAt:saved.savedAt||null};
+}
+function renderCorreasEditor(program,host){
+  const colors=(program.colors||[]).slice(0,5),state=correasDefaults(program),sizes=state.sizeOrder;
+  const overflow=(program.colors||[]).length>5||new Set(programSizes(program).map(String)).size>6;
+  host.innerHTML=`<div class="capellada-editor">
+    <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>TPU CORREAS</h3><p class="muted">${escapeHtml(program.reference)} · Lote ${escapeHtml(program.lot)}</p></div><span class="capellada-save-state" id="correasSaveState-${escapeHtml(program.id)}">${state.savedAt?'Guardado':'Sin guardar'}</span></div>
+    ${overflow?'<p class="capellada-warning">La plantilla guía admite hasta 5 colores y 6 tallas. Se mostrarán los primeros espacios disponibles.</p>':''}
+    <div class="capellada-meta-grid"><label>Fecha de inicio<input type="date" id="cap-start-date" value="${escapeHtml(state.startDate)}"></label><label>Turno de inicio<input id="cap-start-shift" type="text" placeholder="Ej. Mañana" value="${escapeHtml(state.startShift)}"></label><label>Fecha de finalización<input type="date" id="cap-end-date" value="${escapeHtml(state.endDate)}"></label><label>Turno de finalización<input id="cap-end-shift" type="text" placeholder="Ej. Tarde" value="${escapeHtml(state.endShift)}"></label></div>
+    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>La programación se carga automáticamente; los totales por talla se escriben manualmente. Puedes cambiar el orden de las tallas desde sus encabezados.</span></div></div>
+    <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${sizes.map((z,j)=>`<th><select class="cap-size-select" data-cap-size-index="${j}" aria-label="Cambiar talla ${escapeHtml(z)}">${[...new Set(programSizes(program).map(String))].slice(0,6).map(opt=>`<option value="${escapeHtml(opt)}" ${String(opt)===String(z)?'selected':''}>${escapeHtml(opt)}</option>`).join('')}</select></th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${colors.map((color,i)=>`<tr class="cap-program-row"><th rowspan="2">${escapeHtml(color.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${sizes.map(()=>`<td class="cap-program-value">${escapeHtml(program.correas?.[i]??color.programming??'')}</td>`).join('')}<td class="cap-na">N/A</td></tr><tr class="cap-total-row"><th>TOTAL</th>${sizes.map((z,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-cap-total-color="${i}" data-cap-total-size="${j}" aria-label="Total ${escapeHtml(color.name||`color ${i+1}`)} talla ${escapeHtml(z)}" value="${escapeHtml(state.totals[i]?.[j]??'')}"></td>`).join('')}<td class="cap-color-total" data-cap-color-total="${i}">0</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${sizes.map((z,j)=>`<td data-cap-size-total="${j}">0</td>`).join('')}<td data-cap-grand-total>0</td></tr></tfoot></table></div>
+    <div class="capellada-bottom-title"><strong>CONTROL DE MASTER COLOR, COPA/TAPA Y BULTOS</strong><span>Agrega los master color que necesites.</span></div>
+    <div class="capellada-bottom-grid">${state.bottom.map((item,i)=>`<section class="capellada-bottom-card"><div class="cap-master-card-heading"><strong>Master color ${i+1}</strong>${i>=3?`<button type="button" class="button small secondary" data-cap-remove-master="${i}">Quitar</button>`:''}</div><label>Nombre del master color<input type="text" data-cap-bottom="${i}" data-field="masterColor" value="${escapeHtml(item.masterColor||'')}" placeholder="Nombre del master color"></label><label>Tipo<select data-cap-bottom="${i}" data-field="kind"><option value="Copa" ${item.kind==='Copa'?'selected':''}>Copa</option><option value="Tapa" ${item.kind==='Tapa'?'selected':''}>Tapa</option></select></label><label>Cantidad de Copa/Tapa<input type="number" min="0" step="1" data-cap-bottom="${i}" data-field="copaTapa" value="${escapeHtml(item.copaTapa??'')}"></label><label>Nombre de transparente<input type="text" data-cap-bottom="${i}" data-field="transparentName" value="${escapeHtml(item.transparentName??'TRANSPARENTE')}"></label><label>Cantidad de bultos transparentes<input type="number" min="0" step="1" data-cap-bottom="${i}" data-field="bultos" value="${escapeHtml(item.bultos??'')}"></label></section>`).join('')}</div>
+    <button class="button secondary cap-add-master" type="button" id="addCapMaster-${escapeHtml(program.id)}">+ Agregar master color</button>
+    <div class="capellada-actions"><button class="button primary" type="button" id="saveCorreas-${escapeHtml(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="previewCorreas-${escapeHtml(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="downloadCorreas-${escapeHtml(program.id)}">↓ Descargar Correas (.xlsx)</button></div>
+    <div class="capellada-preview" id="correasPreview-${escapeHtml(program.id)}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa del registro actual</span></div><div class="preview-sheet-wrap" id="correasPreviewContent-${escapeHtml(program.id)}"></div></div>
+  </div>`;
+  const updateTotals=()=>{const totals=colors.map((_,i)=>sizes.map((_,j)=>Number(host.querySelector(`[data-cap-total-color="${i}"][data-cap-total-size="${j}"]`)?.value)||0));totals.forEach((row,i)=>{const cell=host.querySelector(`[data-cap-color-total="${i}"]`);if(cell)cell.textContent=row.reduce((a,b)=>a+b,0).toLocaleString('es-CO')});sizes.forEach((_,j)=>{const cell=host.querySelector(`[data-cap-size-total="${j}"]`);if(cell)cell.textContent=totals.reduce((sum,row)=>sum+(row[j]||0),0).toLocaleString('es-CO')});const grand=totals.flat().reduce((a,b)=>a+b,0);const cell=host.querySelector('[data-cap-grand-total]');if(cell)cell.textContent=grand.toLocaleString('es-CO')};
+  host.querySelectorAll('[data-cap-total-color]').forEach(el=>el.addEventListener('input',updateTotals));updateTotals();
+  const collect=()=>({startDate:$('cap-start-date').value,startShift:$('cap-start-shift').value.trim(),endDate:$('cap-end-date').value,endShift:$('cap-end-shift').value.trim(),sizeOrder:[...sizes],totals:colors.map((_,i)=>sizes.map((_,j)=>host.querySelector(`[data-cap-total-color="${i}"][data-cap-total-size="${j}"]`)?.value??'')),bottom:Array.from(host.querySelectorAll('.capellada-bottom-card')).map((card,i)=>{const get=field=>card.querySelector(`[data-field="${field}"]`)?.value??'';return{masterColor:get('masterColor'),kind:get('kind'),copaTapa:get('copaTapa'),transparentName:get('transparentName'),bultos:get('bultos')}}),savedAt:new Date().toISOString()});
+  const save=()=>{const all=getCorreasData(),value=collect();all[program.id]=value;saveCorreasData(all);const badge=$(`correasSaveState-${program.id}`);if(badge)badge.textContent='Guardado';return value};
+  host.querySelectorAll('.cap-size-select').forEach(select=>select.addEventListener('change',()=>{const next=select.value,from=Number(select.dataset.capSizeIndex),to=sizes.indexOf(next);if(to<0||to===from)return;const value=collect();[value.sizeOrder[from],value.sizeOrder[to]]=[value.sizeOrder[to],value.sizeOrder[from]];value.totals.forEach(row=>{[row[from],row[to]]=[row[to],row[from]]});const all=getCorreasData();all[program.id]=value;saveCorreasData(all);renderCorreasEditor(program,host)}));
+  host.querySelectorAll('[data-cap-bottom]').forEach(el=>el.addEventListener('input',()=>{const badge=$(`correasSaveState-${program.id}`);if(badge)badge.textContent='Sin guardar'}));
+  host.querySelectorAll('[data-cap-remove-master]').forEach(btn=>btn.addEventListener('click',()=>{const value=collect();value.bottom.splice(Number(btn.dataset.capRemoveMaster),1);const all=getCorreasData();all[program.id]=value;saveCorreasData(all);renderCorreasEditor(program,host)}));
+  $(`addCapMaster-${program.id}`).addEventListener('click',()=>{const value=collect();value.bottom.push({masterColor:`MASTER COLOR ${value.bottom.length+1}`,kind:'Copa',copaTapa:'',transparentName:'TRANSPARENTE',bultos:''});const all=getCorreasData();all[program.id]=value;saveCorreasData(all);renderCorreasEditor(program,host)});
+  const pane=$(`correasPreview-${program.id}`),previewButton=$(`previewCorreas-${program.id}`);
+  const refreshPreview=async(value=collect())=>{$(`correasPreviewContent-${program.id}`).innerHTML=renderCorreasPreview(getPrograms().find(x=>x.id===program.id)||program,value);};
+  $(`saveCorreas-${program.id}`).addEventListener('click',async()=>{const value=save();if(!pane.hidden){try{await refreshPreview(value)}catch(err){console.error(err);alert('El registro se guardó, pero no se pudo actualizar el visor.')}}alert('Registro de Correas guardado para este lote.')});
+  previewButton.addEventListener('click',async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent='Ver Excel';return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent='Ocultar Excel'}catch(err){console.error(err);alert('No se pudo generar el visor de Correas. Revisa que la plantilla esté disponible.')}});
+  $(`downloadCorreas-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCorreasWorkbook(program,value);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,'Correas'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Correas. Revisa la plantilla y vuelve a intentarlo.')}});
+}
+function renderCorreasPreview(program,data){
+  const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
+  const esc=escapeHtml,fmt=v=>v===undefined||v===null||v===''?'':Number(v).toLocaleString('es-CO');
+  const colRows=colors.map((c,i)=>{const qty=program.correas?.[i]??'';const row=data.totals?.[i]||[];const total=row.slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0);return `<tr class="cap-prev-program"><th rowspan="2">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${sizes.map(()=>`<td>${esc(qty)}</td>`).join('')}<td class="na">N/A</td></tr><tr class="cap-prev-total"><th>TOTAL</th>${sizes.map((_,j)=>`<td>${esc(fmt(row[j]))}</td>`).join('')}<td class="sum">${fmt(total)}</td></tr>`}).join('');
+  const sizeTotals=sizes.map((_,j)=>colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0));
+  const bottom=(data.bottom||[]).map((b,i)=>`<section class="cap-prev-master"><div><strong>${esc(b.masterColor||`MASTER COLOR ${i+1}`)}</strong><span>${esc(b.kind||'Copa')}: ${esc(fmt(b.copaTapa)||'0')}</span></div><div><strong>${esc(b.transparentName||'TRANSPARENTE')}</strong><span>BULTOS: ${esc(fmt(b.bultos)||'0')}</span></div></section>`).join('');
+  return `<div class="cap-prev-sheet"><h3>TPU CORREAS - ${esc(program.reference||'')} - ${esc(program.lot||'')}</h3><div class="cap-prev-meta"><span>FECHA DE INICIO: ${esc(data.startDate||'')}</span><span>TURNO: ${esc(data.startShift||'')}</span><span>FECHA DE FINALIZACIÓN: ${esc(data.endDate||'')}</span><span>TURNO: ${esc(data.endShift||'')}</span></div><table><thead><tr><th>COLOR</th><th>CONCEPTO</th>${sizes.map(z=>`<th>${esc(z)}</th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${colRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${sizeTotals.map(v=>`<td>${fmt(v)}</td>`).join('')}<td>${fmt(sizeTotals.reduce((a,b)=>a+b,0))}</td></tr></tfoot></table><div class="cap-prev-bottom">${bottom}</div></div>`;
+}
+async function buildCorreasWorkbook(program,data){
+  program=getPrograms().find(x=>x.id===program.id)||program;
+  if(!window.XLSX)throw Error('No está disponible la herramienta Excel');const response=await fetch('templates/03_2_CORREAS.xlsx');if(!response.ok)throw Error('No se encontró la plantilla Correas');
+  const wb=XLSX.read(await response.arrayBuffer(),{type:'array',cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]],put=(cell,value)=>setCell(ws,cell,value),clear=cell=>put(cell,'');
+  put('A1',`TPU CORREAS - ${program.reference} - ${program.lot}`);put('A2',`FECHA DE INICIO: ${data.startDate||''}`);put('D2',`TURNO: ${data.startShift||''}`);put('G2',`FECHA DE FINALIZACIÓN: ${data.endDate||''}`);put('J2',`TURNO: ${data.endShift||''}`);
+  const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6),cols=['C','E','G','I','K','M'];cols.forEach((col,j)=>j<sizes.length?put(`${col}3`,String(sizes[j])):clear(`${col}3`));
+  for(let i=0;i<5;i++){const pr=5+i*2,tr=pr+1;if(i<colors.length){put(`A${pr}`,colors[i].name||`COLOR ${i+1}`);put(`B${pr}`,'PROGRAMACIÓN');put(`B${tr}`,'TOTAL');const qty=program.correas?.[i]??colors[i].programming??'';cols.forEach((col,j)=>{if(j<sizes.length&&qty!==''&&qty!==null)put(`${col}${pr}`,Number.isFinite(Number(qty))?Number(qty):String(qty));else clear(`${col}${pr}`);const v=data.totals?.[i]?.[j]??'';if(j<sizes.length&&v!=='')put(`${col}${tr}`,Number(v));else clear(`${col}${tr}`)});put(`O${pr}`,'N/A');put(`O${tr}`,(data.totals?.[i]||[]).slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0))}else{for(const col of ['A','B','C','E','G','I','K','M','O']){clear(`${col}${pr}`);clear(`${col}${tr}`)}}}
+  sizes.forEach((_,j)=>put(`${cols[j]}15`,colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0)));for(let j=sizes.length;j<6;j++)clear(`${cols[j]}15`);put('O15',colors.reduce((sum,_,i)=>sum+(data.totals?.[i]||[]).slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0),0));
+  const anchors=[['A18','C18','A21','C21'],['E18','G18','E21','G21'],['I18','K18','I21','K21']];(data.bottom||[]).forEach((item,i)=>{if(i<3){const [master,type,transparent,bulto]=anchors[i];put(master,item.masterColor||`MASTER COLOR ${i+1}`);put(type,`${item.kind||'Copa'}: ${item.copaTapa||0}`);put(transparent,item.transparentName||'TRANSPARENTE');put(bulto,Number(item.bultos)||0)}else{const row=25+(i-3)*6,copyStyle=(from,to)=>{if(ws[from])ws[to]={...ws[from],s:ws[from].s?{...ws[from].s}:undefined};};[['A18',`A${row}`],['C18',`C${row}`],['A21',`A${row+2}`],['C21',`C${row+2}`]].forEach(([from,to])=>copyStyle(from,to));[['A18',`A${row}:B${row+2}`],['C18',`C${row}:D${row+2}`],['A21',`A${row+3}:B${row+5}`],['C21',`C${row+3}:D${row+5}`]].forEach(([from,range])=>{if(!ws['!merges'].some(m=>XLSX.utils.encode_range(m)===range))ws['!merges'].push(XLSX.utils.decode_range(range))});put(`A${row}`,item.masterColor||`MASTER COLOR ${i+1}`);put(`C${row}`,`${item.kind||'Copa'}: ${item.copaTapa||0}`);put(`A${row+3}`,item.transparentName||'TRANSPARENTE');put(`C${row+3}`,Number(item.bultos)||0);ws['!ref']=`A1:P${Math.max(ws['!ref']?XLSX.utils.decode_range(ws['!ref']).e.r+1:23,row+5)}`;}});
+  // Aplicar al archivo descargado el mismo diseño visual de Capellada.
+  applyCorreasStyles(ws, colors.length, (data.bottom||[]).length);
+  return wb;
+}
+function applyCorreasStyles(ws,colorCount=5,masterCount=3){
+  const edge={style:'thin',color:{rgb:'1B1B1B'}},medium={style:'medium',color:{rgb:'1B1B1B'}};
+  const border={top:edge,bottom:edge,left:edge,right:edge};
+  const fill=rgb=>({patternType:'solid',fgColor:{rgb}});
+  const base={font:{name:'Arial',sz:10,color:{rgb:'111111'}},alignment:{horizontal:'center',vertical:'center',wrapText:true},border};
+  const set=(addr,extra={})=>{const old=ws[addr]||{t:'s',v:''};ws[addr]={...old,s:{...base,...extra,border:extra.border||border}}};
+  const range=(r1,c1,r2,c2,extra={})=>{for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)set(XLSX.utils.encode_cell({r:r-1,c:c-1}),extra)};
+  range(1,1,23,16,{});
+  range(1,1,1,16,{fill:fill('FCE5CD'),font:{name:'Arial',sz:15,bold:true,color:{rgb:'1F4E79'}},alignment:{horizontal:'center',vertical:'center'},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  range(2,1,2,12,{font:{name:'Arial',sz:10,bold:true,color:{rgb:'111111'}},alignment:{horizontal:'left',vertical:'center'}});
+  // Encabezados de color, concepto, tallas y total: se colorea toda la celda combinada.
+  range(3,1,4,1,{fill:fill('FFF2CC'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  range(3,2,4,2,{fill:fill('C9DAF8'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let c=3;c<=14;c+=2){const idx=(c-3)/2;range(3,c,4,c+1,{fill:fill(idx%2===0?'FFF2CC':'CFE2F3'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}})}
+  range(3,15,4,16,{fill:fill('D9EAD3'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let i=0;i<5;i++){const r=5+i*2,shade=i%2===1?'FCE5CD':'FFFFFF';range(r,1,r+1,16,{fill:fill(shade)});range(r,2,r,2,{font:{name:'Arial',sz:10,bold:true,color:{rgb:'0563C1'}}});range(r,15,r,16,{fill:fill('E2F0D9'),font:{name:'Arial',sz:10,bold:true,color:{rgb:'0563C1'}}});range(r+1,15,r+1,16,{fill:fill('E2F0D9'),font:{name:'Arial',sz:10,bold:true}});range(r,1,r+1,1,{font:{name:'Arial',sz:10,bold:true}});range(r,2,r+1,2,{font:{name:'Arial',sz:10,bold:true}})}
+  range(15,1,15,16,{fill:fill('D9EAD3'),font:{name:'Arial',sz:10,bold:true},border:{top:medium,bottom:medium,left:edge,right:edge}});
+  // Tres bloques inferiores y sus separaciones; las celdas combinadas conservan su estructura.
+  for(const [c1,c2] of [[1,2],[5,6],[9,10]]){range(18,c1,20,c2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}});range(21,c1,23,c2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}})}
+  for(const [c1,c2] of [[3,4],[7,8],[11,12]]){range(18,c1,20,c2,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}});range(21,c1,23,c2,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}})}
+  if(masterCount>3){for(let i=3;i<masterCount;i++){const row=25+(i-3)*6;range(row,1,row+5,4,{});range(row,1,row+2,2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}});range(row,3,row+2,4,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}});range(row+3,1,row+5,2,{fill:fill('FCE5CD'),font:{name:'Arial',sz:10,bold:true}});range(row+3,3,row+5,4,{fill:fill('FFFFFF'),font:{name:'Arial',sz:10,bold:true}})}}
+  // Cada talla ocupa dos columnas combinadas; ambas deben tener ancho real para evitar separadores estrechos en Excel.
+  ws['!cols']=[{wch:16},{wch:20.25},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5},{wch:9.5}];
+  ws['!rows']=[{hpt:28},{hpt:24},{hpt:25},{hpt:10},...Array(10).fill({hpt:24}),{hpt:22},{hpt:12},{hpt:12},...Array(6).fill({hpt:24})];
+}
+function correasStyledPreview(ws){
+  const html=XLSX.utils.sheet_to_html(ws,{header:'',footer:'',editable:false});
+  const css=addr=>{const c=ws[addr],s=c?.s||{},parts=[];if(s.fill?.fgColor?.rgb)parts.push(`background-color:#${s.fill.fgColor.rgb.slice(-6)}`);if(s.font?.bold)parts.push('font-weight:700');if(s.font?.color?.rgb)parts.push(`color:#${s.font.color.rgb.slice(-6)}`);if(s.font?.sz)parts.push(`font-size:${s.font.sz}px`);if(s.alignment?.horizontal)parts.push(`text-align:${s.alignment.horizontal}`);if(s.alignment?.vertical)parts.push(`vertical-align:${s.alignment.vertical==='center'?'middle':s.alignment.vertical}`);parts.push('border:1px solid #222','padding:6px','white-space:normal');return parts.join(';')};
+  return html.replace(/id="sjs-([A-Z]+[0-9]+)"/g,(match,addr)=>`id="sjs-${addr}" style="${css(addr)}"`);
 }
 
-$("lineManualReference")?.addEventListener("input", updateLineSheetTitles);
-$("lineLotSequence")?.addEventListener("input", updateLineSheetTitles);
 
-updateLineSheetTitles();
 
-// Escuchar cambios en el selector
-$("lineReference")?.addEventListener("change", updateLineReferenceDisplay);
-
-// Actualizar los nombres de los colores
-function updateLineColors() {
-  lineColors.forEach((color, index) => {
-    const input = $(`lineColor${index}`);
-
-    if (input) {
-      lineColors[index] = input.value.trim() || `Color ${index + 1}`;
+// PLANTA: formato de 6 estaciones, 12 tallas seleccionables y cantidades manuales.
+const PLANTA_KEY="kroki_produccion_planta_v1";
+function getPlantaData(){try{return JSON.parse(localStorage.getItem(PLANTA_KEY)||"{}")}catch{return {}}}
+function savePlantaData(data){localStorage.setItem(PLANTA_KEY,JSON.stringify(data))}
+function plantaDefaults(program){
+  const saved=getPlantaData()[program.id]||{},options=programSizes(program);
+  const selections=Array.isArray(saved.sizeSelections)?saved.sizeSelections.slice(0,12):Array(12).fill("");
+  while(selections.length<12)selections.push("");
+  const colors=(program.colors||[]).slice(0,5);
+  const totals=colors.map((_,i)=>Array.from({length:12},(_,j)=>saved.totals?.[i]?.[j]??""));
+  return {startDate:saved.startDate??program.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??program.endDate??"",endShift:saved.endShift??"",sizeSelections:selections,totals,savedAt:saved.savedAt||null};
+}
+function renderPlantaEditor(program,host){
+  const colors=(program.colors||[]).slice(0,5),state=plantaDefaults(program),options=programSizes(program);
+  const esc=escapeHtml, fmt=v=>v===undefined||v===null||v===""?"":Number(v).toLocaleString("es-CO");
+  const stationHeaders=Array.from({length:6},(_,i)=>`<th colspan="2" class="planta-station planta-station-${i+1}">ESTACIÓN ${i+1}</th>`).join("");
+  const sizeHeaders=state.sizeSelections.map((z,j)=>`<th class="planta-size-head"><label class="planta-size-label">Talla ${j+1}<select data-planta-size="${j}" aria-label="Seleccionar talla ${j+1}"><option value="">Elegir</option>${options.map(o=>`<option value="${esc(o)}" ${String(o)===String(z)?"selected":""}>${esc(o)}</option>`).join("")}</select></label></th>`).join("");
+  const rows=colors.map((c,i)=>`<tr class="planta-program-row"><th>PROGRAMACIÓN</th>${state.sizeSelections.map(()=>`<td class="planta-program-value">${esc(c.programming??"")}</td>`).join("")}<td class="planta-na">N/A</td></tr><tr class="planta-total-row"><th>${esc(c.name||`COLOR ${i+1}`)}</th>${state.sizeSelections.map((_,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-planta-color="${i}" data-planta-size="${j}" value="${esc(state.totals[i]?.[j]??"")}" aria-label="${esc(c.name||`Color ${i+1}`)} talla ${j+1}"></td>`).join("")}<td class="planta-color-total" data-planta-color-total="${i}">0</td></tr>`).join("");
+  host.innerHTML=`<div class="capellada-editor planta-editor">
+    <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>PLANTA</h3><p class="muted">${esc(program.reference)} · Lote ${esc(program.lot)}</p></div><span class="capellada-save-state" id="plantaSaveState-${esc(program.id)}">${state.savedAt?"Guardado":"Sin guardar"}</span></div>
+    ${(program.colors||[]).length>5?'<p class="capellada-warning">La plantilla de Planta admite hasta 5 colores; se mostrarán los primeros cinco.</p>':""}
+    <div class="capellada-meta-grid"><label>Fecha de inicio<input type="date" id="planta-start-date-${esc(program.id)}" value="${esc(state.startDate)}"></label><label>Turno<input type="text" id="planta-start-shift-${esc(program.id)}" placeholder="Ej. Mañana" value="${esc(state.startShift)}"></label><label>Fecha de finalización<input type="date" id="planta-end-date-${esc(program.id)}" value="${esc(state.endDate)}"></label><label>Turno<input type="text" id="planta-end-shift-${esc(program.id)}" placeholder="Ej. Tarde" value="${esc(state.endShift)}"></label></div>
+    <div class="capellada-table-title"><div><strong>Registro de Planta por color y estación</strong><span>Las seis estaciones son fijas. Selecciona una talla en cada espacio; la programación del color se repetirá en todas las tallas.</span></div></div>
+    <div class="table-scroll planta-table-scroll"><table class="capellada-entry-table planta-entry-table"><thead><tr><th rowspan="2">COLOR</th>${stationHeaders}<th rowspan="2">TOTAL</th></tr><tr>${sizeHeaders}</tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="1">TOTAL POR TALLAS</th>${Array.from({length:12},(_,j)=>`<td data-planta-size-total="${j}">0</td>`).join("")}<td data-planta-grand-total>0</td></tr></tfoot></table></div>
+    <div class="capellada-actions"><button class="button primary" type="button" id="savePlanta-${esc(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="previewPlanta-${esc(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="downloadPlanta-${esc(program.id)}">↓ Descargar Planta (.xlsx)</button></div>
+    <div class="capellada-preview" id="plantaPreview-${esc(program.id)}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa del registro actual</span></div><div class="preview-sheet-wrap" id="plantaPreviewContent-${esc(program.id)}"></div></div>
+  </div>`;
+  const collect=()=>({startDate:$(`planta-start-date-${program.id}`).value,startShift:$(`planta-start-shift-${program.id}`).value.trim(),endDate:$(`planta-end-date-${program.id}`).value,endShift:$(`planta-end-shift-${program.id}`).value.trim(),sizeSelections:[...host.querySelectorAll("select[data-planta-size]")].map(x=>x.value),totals:colors.map((_,i)=>Array.from({length:12},(_,j)=>host.querySelector(`[data-planta-color="${i}"][data-planta-size="${j}"]`)?.value??"")),savedAt:new Date().toISOString()});
+  const updateTotals=()=>{const totals=colors.map((_,i)=>Array.from({length:12},(_,j)=>Number(host.querySelector(`[data-planta-color="${i}"][data-planta-size="${j}"]`)?.value)||0));totals.forEach((row,i)=>{const el=host.querySelector(`[data-planta-color-total="${i}"]`);if(el)el.textContent=row.reduce((a,b)=>a+b,0).toLocaleString("es-CO")});Array.from({length:12},(_,j)=>{const el=host.querySelector(`[data-planta-size-total="${j}"]`);if(el)el.textContent=totals.reduce((a,row)=>a+(row[j]||0),0).toLocaleString("es-CO")});const grand=totals.flat().reduce((a,b)=>a+b,0);host.querySelector("[data-planta-grand-total]").textContent=grand.toLocaleString("es-CO")};
+  host.querySelectorAll("[data-planta-color]").forEach(el=>el.addEventListener("input",()=>{updateTotals();const badge=$(`plantaSaveState-${program.id}`);if(badge)badge.textContent="Sin guardar"}));
+  host.querySelectorAll("[data-planta-size]").forEach(el=>el.addEventListener("change",()=>{const badge=$(`plantaSaveState-${program.id}`);if(badge)badge.textContent="Sin guardar"}));
+  updateTotals();
+  const save=()=>{const all=getPlantaData(),value=collect();all[program.id]=value;savePlantaData(all);const badge=$(`plantaSaveState-${program.id}`);if(badge)badge.textContent="Guardado";return value};
+  const pane=$(`plantaPreview-${program.id}`),previewButton=$(`previewPlanta-${program.id}`);
+  const refreshPreview=async(value=collect())=>{$(`plantaPreviewContent-${program.id}`).innerHTML=renderPlantaPreview(getPrograms().find(x=>x.id===program.id)||program,value)};
+  $(`savePlanta-${program.id}`).addEventListener("click",()=>{save();alert("Registro de Planta guardado para este lote.")});
+  previewButton.addEventListener("click",async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent="Ver Excel";return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent="Ocultar Excel"}catch(err){console.error(err);alert("No se pudo generar el visor de Planta.")}});
+  $(`downloadPlanta-${program.id}`).addEventListener("click",async()=>{const value=save();try{const wb=await buildPlantaWorkbook(program,value);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,"Planta"),{cellStyles:true})}catch(err){console.error(err);alert("No se pudo descargar el formato Planta. Revisa que la plantilla esté disponible.")}});
+}
+function renderPlantaPreview(program,data){
+  const esc=escapeHtml,colors=(program.colors||[]).slice(0,5),sizes=data.sizeSelections||Array(12).fill("");
+  const fmt=v=>v===undefined||v===null||v===""?"":Number(v).toLocaleString("es-CO");
+  const top=`<tr><th rowspan="2">COLOR</th>${Array.from({length:6},(_,i)=>`<th colspan="2">ESTACIÓN ${i+1}</th>`).join("")}<th rowspan="2">TOTAL</th></tr><tr>${sizes.map((s,i)=>`<th>${esc(s||"Sin elegir")}</th>`).join("")}</tr>`;
+  const body=colors.map((c,i)=>{const vals=data.totals?.[i]||[];const total=vals.reduce((a,b)=>a+(Number(b)||0),0);return `<tr class="planta-program-row"><th>PROGRAMACIÓN</th>${sizes.map(()=>`<td>${esc(c.programming??"")}</td>`).join("")}<td class="na">N/A</td></tr><tr class="planta-total-row"><th>${esc(c.name||`COLOR ${i+1}`)}</th>${sizes.map((_,j)=>`<td>${esc(fmt(vals[j]))}</td>`).join("")}<td class="sum">${fmt(total)}</td></tr>`}).join("");
+  const totals=sizes.map((_,j)=>colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0));
+  return `<div class="cap-prev-sheet planta-preview-sheet"><h3>PLANTA - ${esc(program.reference||"")} - ${esc(program.lot||"")}</h3><div class="cap-prev-meta"><span>FECHA DE INICIO: ${esc(data.startDate||"")}</span><span>TURNO: ${esc(data.startShift||"")}</span><span>FECHA DE FINALIZACIÓN: ${esc(data.endDate||"")}</span><span>TURNO: ${esc(data.endShift||"")}</span></div><table><thead>${top}</thead><tbody>${body}</tbody><tfoot><tr><th>TOTAL POR TALLAS</th>${totals.map(v=>`<td>${fmt(v)}</td>`).join("")}<td>${fmt(totals.reduce((a,b)=>a+b,0))}</td></tr></tfoot></table></div>`;
+}
+async function buildPlantaWorkbook(program,data){
+  program=getPrograms().find(x=>x.id===program.id)||program;
+  if(!window.XLSX)throw Error("No está disponible la herramienta Excel");
+  const response=await fetch("templates/04_3_PLANTA.xlsx");if(!response.ok)throw Error("No se encontró la plantilla Planta");
+  const wb=XLSX.read(await response.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]],put=(cell,value)=>setCell(ws,cell,value),clear=cell=>put(cell,"");
+  put("A1",`PLANTA - ${program.reference} - ${program.lot}`);
+  put("A2",`FECHA DE INICIO: ${data.startDate||""}`);put("D2",`TURNO: ${data.startShift||""}`);put("G2",`FECHA DE FINALIZACIÓN: ${data.endDate||""}`);put("J2",`TURNO: ${data.endShift||""}`);
+  const colors=(program.colors||[]).slice(0,5),selections=data.sizeSelections||Array(12).fill("");
+  for(let j=0;j<12;j++){const col=XLSX.utils.encode_col(j+1);put(`${col}4`,selections[j]||`Talla ${j+1}`)}
+  for(let i=0;i<5;i++){
+    const programRow=5+i*2,actualRow=programRow+1;
+    if(i<colors.length){
+      put(`A${programRow}`,"PROGRAMACIÓN");put(`A${actualRow}`,colors[i].name||`COLOR ${i+1}`);
+      const qty=colors[i].programming??"";
+      for(let j=0;j<12;j++){const col=XLSX.utils.encode_col(j+1);if(qty!==""&&qty!==null)put(`${col}${programRow}`,Number.isFinite(Number(qty))?Number(qty):String(qty));else clear(`${col}${programRow}`);const v=data.totals?.[i]?.[j]??"";if(v!=="")put(`${col}${actualRow}`,Number(v));else clear(`${col}${actualRow}`)}
+      put(`N${programRow}`,"N/A");put(`N${actualRow}`,(data.totals?.[i]||[]).reduce((a,b)=>a+(Number(b)||0),0));
+    }else{
+      for(let r of [programRow,actualRow])for(let c=1;c<=14;c++)clear(`${XLSX.utils.encode_col(c-1)}${r}`);
     }
-  });
-
-  renderLineTable();
+  }
+  for(let j=0;j<12;j++){const col=XLSX.utils.encode_col(j+1);put(`${col}15`,colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0))}
+  put("N15",colors.reduce((sum,_,i)=>sum+(data.totals?.[i]||[]).reduce((a,b)=>a+(Number(b)||0),0),0));
+  applyPlantaStyles(ws, colors.length);
+  ws["!ref"]="A1:N15";
+  ws["!cols"]=[{wch:22},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:11},{wch:12}];
+  ws["!rows"]=[{hpt:30},{hpt:26},{hpt:25},{hpt:23},...Array(10).fill({hpt:23}),{hpt:25}];
+  return wb;
+}
+function applyPlantaStyles(ws,colorCount=5){
+  const thin={style:"thin",color:{rgb:"1B1B1B"}},medium={style:"medium",color:{rgb:"1B1B1B"}};
+  const fill=rgb=>({patternType:"solid",fgColor:{rgb}});
+  const base={font:{name:"Arial",sz:10,color:{rgb:"111111"}},alignment:{horizontal:"center",vertical:"center",wrapText:true},border:{top:thin,bottom:thin,left:thin,right:thin}};
+  const set=(addr,extra={})=>{const old=ws[addr]||{t:"s",v:""};ws[addr]={...old,s:{...base,...extra,border:extra.border||base.border}}};
+  const range=(r1,c1,r2,c2,extra={})=>{for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)set(XLSX.utils.encode_cell({r:r-1,c:c-1}),extra)};
+  range(1,1,15,14,{});
+  range(1,1,1,14,{fill:fill("FCE5CD"),font:{name:"Arial",sz:15,bold:true,color:{rgb:"1F4E79"}},alignment:{horizontal:"center",vertical:"center"},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  range(2,1,2,14,{font:{name:"Arial",sz:10,bold:true},alignment:{horizontal:"left",vertical:"center"},border:{top:thin,bottom:thin,left:thin,right:thin}});
+  range(3,1,4,1,{fill:fill("CFE2F3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let c=2;c<=13;c+=2){const station=(c-2)/2;range(3,c,3,c+1,{fill:fill(station%2===0?"FFF2CC":"CFE2F3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});range(4,c,4,c+1,{fill:fill(station%2===0?"FFF2CC":"CFE2F3"),font:{name:"Arial",sz:9,bold:true},border:{top:thin,bottom:medium,left:thin,right:thin}})}
+  range(3,14,4,14,{fill:fill("D9EAD3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let i=0;i<5;i++){const r=5+i*2,shade=i%2===1?"FCE5CD":"FFFFFF";range(r,1,r,14,{fill:fill(shade)});range(r+1,1,r+1,14,{fill:fill("FFFFFF")});range(r,1,r,1,{font:{name:"Arial",sz:9,bold:true,color:{rgb:"0563C1"}},alignment:{horizontal:"center",vertical:"center",wrapText:true}});range(r,2,r,13,{font:{name:"Arial",sz:10,bold:true,color:{rgb:"0563C1"}}});range(r,14,r,14,{fill:fill("E2F0D9"),font:{name:"Arial",sz:10,bold:true,color:{rgb:"0563C1"}}});range(r+1,1,r+1,1,{font:{name:"Arial",sz:10,bold:true}});range(r+1,14,r+1,14,{fill:fill("E2F0D9"),font:{name:"Arial",sz:10,bold:true}})}
+  range(15,1,15,14,{fill:fill("D9EAD3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:thin,right:thin}});
+  for(let c=1;c<=14;c++){set(XLSX.utils.encode_cell({r:14,c:c-1}),{fill:fill("D9EAD3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:thin,right:thin}})}
 }
 
-// Escuchar cambios en los campos de color
-[0, 1, 2, 3].forEach(index => {
-  $(`lineColor${index}`)?.addEventListener("input", updateLineColors);
-});
 
-// Agregar un nuevo color en el módulo Línea
-// Botón para eliminar cualquier color
 
-function addLineColorRemoveButton(colorHeader) {
-  const removeButton = document.createElement("button");
+function applyPegueLineaStyles(ws){
+  const thin={style:"thin",color:{rgb:"1B1B1B"}},medium={style:"medium",color:{rgb:"1B1B1B"}};
+  const fill=rgb=>({patternType:"solid",fgColor:{rgb}});
+  const base={font:{name:"Arial",sz:10,color:{rgb:"17212B"}},alignment:{horizontal:"center",vertical:"center",wrapText:true},border:{top:thin,bottom:thin,left:thin,right:thin}};
+  const set=(r,c,extra={})=>{const addr=XLSX.utils.encode_cell({r:r-1,c:c-1}),old=ws[addr]||{t:"s",v:""};ws[addr]={...old,s:{...base,...extra,border:extra.border||base.border}}};
+  const range=(r1,c1,r2,c2,extra={})=>{for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)set(r,c,extra)};
+  range(1,1,25,16,{});
+  range(1,1,1,16,{fill:fill("FCE5CD"),font:{name:"Arial",sz:15,bold:true,color:{rgb:"1F4E79"}},alignment:{horizontal:"center",vertical:"center"},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  range(2,1,2,16,{fill:fill("FFFFFF"),font:{name:"Arial",sz:10,bold:true},alignment:{horizontal:"left",vertical:"center"},border:{top:thin,bottom:thin,left:thin,right:thin}});
+  range(3,1,3,2,{fill:fill("CFE2F3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let j=0;j<6;j++){const c=3+j*2,shade=j%2===0?"FFF2CC":"CFE2F3";range(3,c,3,c+1,{fill:fill(shade),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});}
+  range(3,15,3,16,{fill:fill("D9EAD3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  for(let i=0;i<5;i++){
+    const r=5+i*4,shade=i%2===1?"FCE5CD":"FFFFFF";
+    range(r,1,r+3,16,{fill:fill(shade)});
+    range(r,1,r+3,1,{fill:fill(shade),font:{name:"Arial",sz:10,bold:true},alignment:{horizontal:"center",vertical:"center",wrapText:true}});
+    range(r,2,r+3,2,{font:{name:"Arial",sz:10,bold:true}});
+    range(r,3,r,14,{fill:fill("EEEEEE"),font:{name:"Arial",sz:10,bold:true,color:{rgb:"0563C1"}}});
+    range(r,15,r+3,16,{fill:fill("E2F0D9"),font:{name:"Arial",sz:10,bold:true},border:{top:thin,bottom:thin,left:thin,right:thin}});
+    range(r+2,2,r+2,2,{font:{name:"Arial",sz:10,bold:true,color:{rgb:"C00000"}}});
+    range(r+3,2,r+3,2,{font:{name:"Arial",sz:10,bold:true,color:{rgb:"38761D"}}});
+    for(let c=1;c<=16;c++)set(r+3,c,{fill:fill(shade),border:{top:thin,bottom:medium,left:thin,right:thin}});
+    for(let c=1;c<=16;c++)set(r,c,{fill:fill(shade),border:{top:medium,bottom:thin,left:thin,right:thin}});
+  }
+  range(25,1,25,16,{fill:fill("D9EAD3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:thin,right:thin}});
+  ws["!cols"]=[{wch:19},{wch:17},...Array(12).fill({wch:12}),{wch:12},{wch:12}];
+  ws["!rows"]=[{hpt:32},{hpt:27},{hpt:27},{hpt:8},...Array(20).fill({hpt:24} )];
+}
 
-  removeButton.type = "button";
-  removeButton.textContent = "×";
-  removeButton.title = "Eliminar color";
-  removeButton.style.marginLeft = "6px";
+// PEGUE Y LINEA: reciben automáticamente las cantidades de Planta; averiados independientes por formato.
+const PEGUE_LINEA_KEYS={pegue:"kroki_produccion_pegue_v1",linea:"kroki_produccion_linea_v1"};
+function getPegueLineaData(format){try{return JSON.parse(localStorage.getItem(PEGUE_LINEA_KEYS[format])||"{}")}catch{return {}}}
+function savePegueLineaData(format,data){localStorage.setItem(PEGUE_LINEA_KEYS[format],JSON.stringify(data))}
+function pegueLineaSource(program){
+  const plant=getPlantaData()[program.id]||{},names=(program.colors||[]).slice(0,5);
+  const plantSizes=(plant.sizeSelections||[]).map(String).filter(Boolean);
+  const unique=[...new Set(plantSizes.length?plantSizes:programSizes(program).map(String))];
+  unique.sort((a,b)=>{const na=parseFloat(a),nb=parseFloat(b);return Number.isFinite(na)&&Number.isFinite(nb)?na-nb:a.localeCompare(b,"es",{numeric:true})});
+  const sizes=unique.slice(0,6);
+  const injected=names.map((_,i)=>sizes.map(size=>(plant.sizeSelections||[]).reduce((sum,selected,j)=>sum+(String(selected)===size?(Number(plant.totals?.[i]?.[j])||0):0),0)));
+  return {sizes,names,injected,plantSaved:!!plant.savedAt};
+}
+function pegueLineaDefaults(program,format){
+  const saved=getPegueLineaData(format)[program.id]||{},source=pegueLineaSource(program);
+  const defects=source.names.map((_,i)=>source.sizes.map((_,j)=>saved.defects?.[i]?.[j]??""));
+  return {startDate:saved.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??"",endShift:saved.endShift??"",defects,savedAt:saved.savedAt||null};
+}
+function renderPegueLineaEditor(program,host,format){
+  const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),state=pegueLineaDefaults(program,format),esc=escapeHtml;
+  const colorRows=source.names.map((c,i)=>{
+    const inj=source.injected[i]||[],def=state.defects[i]||[];
+    const buenos=source.sizes.map((_,j)=>Math.max(0,(Number(inj[j])||0)-(Number(def[j])||0)));
+    const sum=row=>row.reduce((a,b)=>a+(Number(b)||0),0);
+    return `<tr class="pl-row pl-program-row"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td class="pl-program">${esc(c.programming??"")}</td>`).join("")}<td class="pl-na">N/A</td></tr>
+    <tr class="pl-injected-row"><th>Inyectadas</th>${inj.map(v=>`<td>${v.toLocaleString("es-CO")}</td>`).join("")}<td>${sum(inj).toLocaleString("es-CO")}</td></tr>
+    <tr class="pl-defect-row"><th>Averiados</th>${source.sizes.map((_,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-defect="${i}" data-pl-size="${j}" value="${esc(def[j]??"")}"></td>`).join("")}<td data-pl-defect-total="${i}">${sum(def).toLocaleString("es-CO")}</td></tr>
+    <tr class="pl-good-row"><th>BUENOS</th>${buenos.map((v,j)=>`<td data-pl-good="${i}-${j}">${v.toLocaleString("es-CO")}</td>`).join("")}<td data-pl-good-total="${i}">${sum(buenos).toLocaleString("es-CO")}</td></tr>`;
+  }).join("");
+  host.innerHTML=`<div class="capellada-editor pl-editor">
+    <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>${title}</h3><p class="muted">${esc(program.reference)} · Lote ${esc(program.lot)}</p></div><span class="capellada-save-state" id="${format}SaveState-${esc(program.id)}">${state.savedAt?"Guardado":"Sin guardar"}</span></div>
+    ${!source.plantSaved?'<p class="capellada-warning">Primero guarda el registro de Planta para cargar las cantidades inyectadas.</p>':""}
+    ${source.names.length>5||source.sizes.length>6?'<p class="capellada-warning">La plantilla admite hasta 5 colores y 6 tallas; se mostrarán los primeros espacios disponibles.</p>':""}
+    <div class="capellada-meta-grid"><label>Fecha de inicio<input type="date" id="${format}-start-date-${esc(program.id)}" value="${esc(state.startDate)}"></label><label>Turno<input type="text" id="${format}-start-shift-${esc(program.id)}" value="${esc(state.startShift)}" placeholder="Ej. Mañana"></label><label>Fecha de finalización<input type="date" id="${format}-end-date-${esc(program.id)}" value="${esc(state.endDate)}"></label><label>Turno<input type="text" id="${format}-end-shift-${esc(program.id)}" value="${esc(state.endShift)}" placeholder="Ej. Tarde"></label></div>
+    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>Las tallas e inyectadas se recuperan de Planta. Registra manualmente los averiados; los buenos y totales se calculan automáticamente.</span></div></div>
+    <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table pl-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${source.sizes.map(s=>`<th>${esc(s)}</th>`).join("")}<th>TOTAL</th></tr></thead><tbody>${colorRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${source.sizes.map((_,j)=>`<td data-pl-size-total="${j}">0</td>`).join("")}<td data-pl-grand-total>0</td></tr></tfoot></table></div>
+    <div class="capellada-actions"><button class="button primary" type="button" id="save-${format}-${esc(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="preview-${format}-${esc(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="download-${format}-${esc(program.id)}">↓ Descargar ${title} (.xlsx)</button></div>
+    <div class="capellada-preview" id="previewPane-${format}-${esc(program.id)}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa del registro actual</span></div><div class="preview-sheet-wrap" id="previewContent-${format}-${esc(program.id)}"></div></div>
+  </div>`;
+  const collect=()=>({startDate:$(`${format}-start-date-${program.id}`).value,startShift:$(`${format}-start-shift-${program.id}`).value.trim(),endDate:$(`${format}-end-date-${program.id}`).value,endShift:$(`${format}-end-shift-${program.id}`).value.trim(),defects:source.names.map((_,i)=>source.sizes.map((_,j)=>host.querySelector(`[data-pl-defect="${i}"][data-pl-size="${j}"]`)?.value??"")),savedAt:new Date().toISOString()});
+  const update=()=>{
+    const defs=source.names.map((_,i)=>source.sizes.map((_,j)=>Number(host.querySelector(`[data-pl-defect="${i}"][data-pl-size="${j}"]`)?.value)||0));
+    const injected=source.injected,goods=injected.map((row,i)=>row.map((v,j)=>Math.max(0,(Number(v)||0)-defs[i][j])));
+    source.names.forEach((_,i)=>{const d=defs[i],g=goods[i];host.querySelector(`[data-pl-defect-total="${i}"]`).textContent=d.reduce((a,b)=>a+b,0).toLocaleString("es-CO");host.querySelector(`[data-pl-good-total="${i}"]`).textContent=g.reduce((a,b)=>a+b,0).toLocaleString("es-CO");g.forEach((v,j)=>host.querySelector(`[data-pl-good="${i}-${j}"]`).textContent=v.toLocaleString("es-CO"))});
+    source.sizes.forEach((_,j)=>host.querySelector(`[data-pl-size-total="${j}"]`).textContent=goods.reduce((a,row)=>a+(row[j]||0),0).toLocaleString("es-CO"));
+    host.querySelector("[data-pl-grand-total]").textContent=goods.flat().reduce((a,b)=>a+b,0).toLocaleString("es-CO");
+  };
+  host.querySelectorAll("[data-pl-defect]").forEach(el=>el.addEventListener("input",()=>{update();const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Sin guardar"}));update();
+  const save=()=>{const all=getPegueLineaData(format),v=collect();all[program.id]=v;savePegueLineaData(format,all);const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Guardado";return v};
+  const pane=$(`previewPane-${format}-${program.id}`),pb=$(`preview-${format}-${program.id}`);
+  $(`save-${format}-${program.id}`).addEventListener("click",()=>{save();alert(`Registro de ${title} guardado para este lote.`)});
+  pb.addEventListener("click",async()=>{if(!pane.hidden){pane.hidden=true;pb.textContent="Ver Excel";return}try{const v=save();$(`previewContent-${format}-${program.id}`).innerHTML=renderPegueLineaPreview(program,v,format);pane.hidden=false;pb.textContent="Ocultar Excel"}catch(e){console.error(e);alert(`No se pudo generar el visor de ${title}.`)}});
+  $(`download-${format}-${program.id}`).addEventListener("click",async()=>{const v=save();try{const wb=await buildPegueLineaWorkbook(program,v,format);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert(`No se pudo descargar el formato ${title}.`)}});
+}
+function renderPegueLineaPreview(program,data,format){
+  const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),esc=escapeHtml,defs=data.defects||[];
+  const rows=source.names.map((c,i)=>{const inj=source.injected[i]||[],bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,(Number(v)||0)-bad[j])),sum=a=>a.reduce((x,y)=>x+(Number(y)||0),0);return `<tr class="pl-preview-program"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td>${esc(c.programming??"")}</td>`).join("")}<td class="na">N/A</td></tr><tr><th>Inyectadas</th>${inj.map(v=>`<td>${v}</td>`).join("")}<td>${sum(inj)}</td></tr><tr><th>Averiados</th>${bad.map(v=>`<td>${v||""}</td>`).join("")}<td>${sum(bad)}</td></tr><tr><th>BUENOS</th>${good.map(v=>`<td>${v}</td>`).join("")}<td class="sum">${sum(good)}</td></tr>`}).join("");
+  const bySize=source.sizes.map((_,j)=>source.names.reduce((s,_,i)=>s+Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0));
+  return `<div class="cap-prev-sheet pl-preview-sheet"><h3>${title} - ${esc(program.reference)} - ${esc(program.lot)}</h3><div class="cap-prev-meta"><span>FECHA DE INICIO: ${esc(data.startDate||"")}</span><span>TURNO: ${esc(data.startShift||"")}</span><span>FECHA DE FINALIZACIÓN: ${esc(data.endDate||"")}</span><span>TURNO: ${esc(data.endShift||"")}</span></div><table><thead><tr><th>COLOR</th><th>CONCEPTO</th>${source.sizes.map(s=>`<th>${esc(s)}</th>`).join("")}<th>TOTAL</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${bySize.map(v=>`<td>${v}</td>`).join("")}<td>${bySize.reduce((a,b)=>a+b,0)}</td></tr></tfoot></table></div>`;
+}
+async function buildPegueLineaWorkbook(program,data,format){
+  const title=format==="pegue"?"PEGUE":"LÍNEA",path=format==="pegue"?"templates/05_4_PEGUE_1.xlsx":"templates/06_5_L_NEA.xlsx";
+  const response=await fetch(path);if(!response.ok)throw Error("No se encontró la plantilla");
+  const wb=XLSX.read(await response.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]],put=(cell,value)=>setCell(ws,cell,value),clear=cell=>put(cell,"");
+  const source=pegueLineaSource(program),defs=data.defects||[],cols=["C","E","G","I","K","M"];
+  put("A1",`${title} - ${program.reference} - ${program.lot}`);put("A2",`FECHA DE INICIO: ${data.startDate||""}`);put("D2",`TURNO: ${data.startShift||""}`);put("G2",`FECHA DE FINALIZACIÓN: ${data.endDate||""}`);put("J2",`TURNO: ${data.endShift||""}`);
+  for(let j=0;j<6;j++)put(`${cols[j]}3`,source.sizes[j]||`TALLA ${j+1}`);
+  for(let i=0;i<5;i++){
+    const r=5+i*4,c=source.names[i],inj=source.injected[i]||[],bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,(Number(v)||0)-bad[j]));
+    if(c){put(`A${r}`,c.name||`COLOR ${i+1}`);put(`B${r}`,"PROGRAMACIÓN");put(`O${r}`,"N/A");put(`B${r+1}`,"Inyectadas");put(`B${r+2}`,"Averiados");put(`B${r+3}`,"BUENOS");
+      for(let j=0;j<6;j++){const col=cols[j];[inj[j],bad[j],good[j]].forEach((v,k)=>{if(j<source.sizes.length)put(`${col}${r+1+k}`,Number(v)||0);else clear(`${col}${r+1+k}`)});if(j<source.sizes.length)put(`${col}${r}`,Number(c.programming)||0);else clear(`${col}${r}`)}
+      put(`O${r+1}`,inj.reduce((a,b)=>a+(Number(b)||0),0));put(`O${r+2}`,bad.reduce((a,b)=>a+b,0));put(`O${r+3}`,good.reduce((a,b)=>a+b,0));
+    }else{for(let rr=r;rr<r+4;rr++)for(const col of ["A","B",...cols,"O"])clear(`${col}${rr}`)}
+  }
+  for(let j=0;j<6;j++){const col=cols[j];put(`${col}25`,source.names.reduce((sum,_,i)=>sum+Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0))}
+  put("O25",source.names.reduce((sum,_,i)=>sum+source.sizes.reduce((s,_,j)=>s+Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0),0));
+  applyPegueLineaStyles(ws);ws["!ref"]="A1:P25";ws["!printArea"]="A1:P25";return wb;
+}
 
-  removeButton.addEventListener("click", () => {
-    const tableBody = document.querySelector(".programming-table tbody");
 
-    const colorIndex = Array.from(colorHeader.parentElement.children)
-      .indexOf(colorHeader) - 1;
-
-    if (lineColors.length <= 1) {
-      alert("Debe quedar al menos un color.");
-      return;
+// Descarga conjunta: reúne en un único libro Excel todos los formatos seleccionados del lote.
+async function downloadAllProductionFormats(program,button){
+  const originalText=button.textContent;
+  button.disabled=true;button.textContent="Preparando Excel…";
+  try{
+    const latest=getPrograms().find(x=>x.id===program.id)||program;
+    const selected=productionAreaFormats(latest);
+    const jobs=[];
+    for(const format of selected){
+      if(format==="capellada"){
+        const data=getCapelladaData()[latest.id]||capelladaDefaults(latest);
+        jobs.push({name:"Capellada",build:()=>buildCapelladaWorkbook(latest,data)});
+      }else if(format==="correas"){
+        const data=getCorreasData()[latest.id]||correasDefaults(latest);
+        jobs.push({name:"Correas",build:()=>buildCorreasWorkbook(latest,data)});
+      }else if(format==="planta"){
+        const data=getPlantaData()[latest.id]||plantaDefaults(latest);
+        jobs.push({name:"Planta",build:()=>buildPlantaWorkbook(latest,data)});
+      }else if(format==="pegue"||format==="linea"){
+        const data=getPegueLineaData(format)[latest.id]||{};
+        const name=format==="pegue"?"Pegue":"Linea";
+        jobs.push({name,build:()=>buildPegueLineaWorkbook(latest,data,format)});
+      }else if(format==="empaque_pegue"){
+        jobs.push({name:"Empaque Pegue",build:()=>buildEmpaqueWorkbook(latest,"pegue")});
+      }else if(format==="empaque_linea"){
+        jobs.push({name:"Empaque Linea",build:()=>buildEmpaqueWorkbook(latest,"linea")});
+      }
     }
-
-    // Guardar cantidades antes de eliminar
-    const productionData = Array.from(
-      document.querySelectorAll("#lineTableContainer input[data-color]")
-    ).map(input => ({
-      color: Number(input.dataset.color),
-      size: input.dataset.size,
-      slot: input.dataset.slot,
-      value: input.value
-    }));
-
-    // Guardar averiados antes de eliminar
-    const badData = Array.from(
-      document.querySelectorAll(
-        '#lineInjectionTableContainer input[data-injection="bad"]'
-      )
-    ).map(input => ({
-      color: Number(input.dataset.color),
-      size: input.dataset.size,
-      value: input.value
-    }));
-
-    lineColors[colorIndex] =
-      colorHeader.querySelector("input").value.trim() ||
-      `Color ${colorIndex + 1}`;
-
-    tableBody.rows[0].deleteCell(colorIndex + 1);
-    tableBody.rows[1].deleteCell(colorIndex + 1);
-
-    lineColors.splice(colorIndex, 1);
-
-    // Reorganizar identificadores de programación
-    lineColors.forEach((color, index) => {
-      const colorInput = tableBody.rows[0].cells[index + 1]
-        .querySelector("input");
-
-      const programInput = tableBody.rows[1].cells[index + 1]
-        .querySelector("input");
-
-      colorInput.id = `lineColor${index}`;
-      programInput.id = `lineProgram${index}`;
-    });
-
-    // Reconstruir las tres hojas
-    renderLineTable();
-
-    // Recuperar cantidades de los colores restantes
-    productionData.forEach(data => {
-      if (data.color === colorIndex) return;
-
-      const newColorIndex =
-        data.color > colorIndex ? data.color - 1 : data.color;
-
-      const input = document.querySelector(
-        `#lineTableContainer input[data-color="${newColorIndex}"][data-size="${data.size}"][data-slot="${data.slot}"]`
-      );
-
-      if (input) input.value = data.value;
-    });
-
-    // Recuperar averiados de los colores restantes
-    badData.forEach(data => {
-      if (data.color === colorIndex) return;
-
-      const newColorIndex =
-        data.color > colorIndex ? data.color - 1 : data.color;
-
-      const input = document.querySelector(
-        `#lineInjectionTableContainer input[data-injection="bad"][data-color="${newColorIndex}"][data-size="${data.size}"]`
-      );
-
-      if (input) input.value = data.value;
-    });
-
-    // Actualizar todos los cálculos
-    updateLineTotals();
-  });
-
-  colorHeader.appendChild(removeButton);
-}
-
-
-// Agregar botones a los cuatro colores iniciales
-const initialColorHeaders = document.querySelectorAll(
-  ".programming-table tbody tr:first-child th"
-);
-
-Array.from(initialColorHeaders).slice(1).forEach(header => {
-  addLineColorRemoveButton(header);
-});
-
-// Agregar un nuevo color
-$("addLineColor")?.addEventListener("click", () => {
-  const tableBody = document.querySelector(".programming-table tbody");
-
-  if (!tableBody) return;
-
-  const colorIndex = lineColors.length;
-  const colorName = `Color ${colorIndex + 1}`;
-
-  // Campo del nombre
-  const colorHeader = document.createElement("th");
-  const colorInput = document.createElement("input");
-
-  colorInput.type = "text";
-  colorInput.id = `lineColor${colorIndex}`;
-  colorInput.value = colorName;
-
-  colorHeader.appendChild(colorInput);
-  addLineColorRemoveButton(colorHeader);
-
-  tableBody.rows[0].appendChild(colorHeader);
-
-  // Campo de programación
-  const programCell = document.createElement("td");
-  const programInput = document.createElement("input");
-
-  programInput.type = "number";
-  programInput.id = `lineProgram${colorIndex}`;
-  programInput.min = "0";
-  programInput.step = "1";
-  programInput.value = "0";
-
-  programInput.addEventListener("input", () => {
-    renderLineTable();
-  });
-
-  programCell.appendChild(programInput);
-  tableBody.rows[1].appendChild(programCell);
-
-  lineColors.push(colorName);
-
-  colorInput.addEventListener("input", updateLineColors);
-
-  renderLineTable();
-});
-
-// Mostrar la referencia inicial
-updateLineReferenceDisplay();
-
-function renderLineTable() {
-  const container = $("lineTableContainer");
-  if (!container) return;
-
-  let html = `
-    <div class="line-table-wrap">
-      <table class="line-table">
-        <thead>
-        
-            <tr>
-  <th rowspan="2" class="line-color-header">Color</th>
-  ${lineSizes.map((size, sizeIndex) => `
-    <th colspan="3" class="line-size-${sizeIndex}">Talla ${size}</th>
-  `).join("")}
-  <th rowspan="2">Total color</th>
-</tr>
-<tr>
-  ${lineSizes.map((size, sizeIndex) => `
-    <th class="line-size-${sizeIndex}">Cantidad 1</th>
-    <th class="line-size-${sizeIndex}">Cantidad 2</th>
-    <th class="line-size-${sizeIndex}">Total</th>
-  `).join("")}
-</tr>
-          
-        </thead>
-        <tbody>
-  `;
-
-  lineColors.forEach((color, colorIndex) => {
-    
-const programInputId = `lineProgram${colorIndex}`;
-const programValue = Number($(programInputId)?.value || 0);
-
-html += `
-  <tr>
-    <th class="line-program-label">Programadas</th>
-    ${lineSizes.map((size, sizeIndex) => `
-  <td class="line-programmed line-size-${sizeIndex}"
-    colspan="3"
-    data-program-color="${colorIndex}">${programValue}</td>
-`).join("")}
-    <td></td>
-  </tr>
-  <tr>
-    <th class="line-color-header">${color}</th>
-`;
-
-
-    lineSizes.forEach((size, sizeIndex) => {
-      html += `
-        <td>
-          <input type="number" min="0" step="1"
-            data-color="${colorIndex}"
-            data-size="${sizeIndex}"
-            data-slot="1"
-            value="0">
-        </td>
-        <td>
-          <input type="number" min="0" step="1"
-            data-color="${colorIndex}"
-            data-size="${sizeIndex}"
-            data-slot="2"
-            value="0">
-        </td>
-        <td class="line-total" id="lineCellTotal-${colorIndex}-${sizeIndex}">0</td>
-      `;
-    });
-
-    html += `<td class="line-total" id="lineColorTotal-${colorIndex}">0</td></tr>`;
-  });
-
-  html += `
-        </tbody>
-        <tfoot>
-          <tr>
-            <th>Total por talla</th>
-            ${lineSizes.map((size, sizeIndex) => `
-              <td colspan="3" class="line-total" id="lineSizeTotal-${sizeIndex}">0</td>
-            `).join("")}
-            <td class="line-total" id="lineTableTotal">0</td>
-          </tr>
-        </tfoot>
-      </table>
-    </div>
-  `;
-
-container.innerHTML = html;
-renderLineInjectionTable();
-renderLineSummaryTable();
-updateLineProgrammedValues();
-updateLineTotals();
-}
-
-
-
-function renderLineInjectionTable() {
-  const container = $("lineInjectionTableContainer");
-  if (!container) return;
-
-  let html = `
-    <div class="line-table-wrap">
-      <table class="line-table injection-table">
-        <thead>
-          <tr>
-            <th>Color</th>
-            <th>Concepto</th>
-            ${lineSizes.map((size, sizeIndex) => `<th class="line-size-${sizeIndex}">Talla ${size}</th>`).join("")}
-            <th>Totales</th>
-          </tr>
-        </thead>
-        <tbody>
-  `;
-
-  lineColors.forEach((color, colorIndex) => {
-    // Fila Programadas
-html += `
-  <tr>
-    <th rowspan="4">${color}</th>
-    <th class="line-program-label">Programadas</th>
-`;
-
-lineSizes.forEach((size, sizeIndex) => {
-  html += `
-    <td class="line-size-${sizeIndex} line-programmed"
-        id="injectionProgrammed-${colorIndex}-${sizeIndex}">0</td>
-  `;
-});
-
-html += `<td class="line-total">—</td></tr>`;
-
-
-    // Fila Total
-    html += `<tr><th>Inyectadas</th>`;
-
-    lineSizes.forEach((size, sizeIndex) => {
-      html += `
-        <td class="line-total line-size-${sizeIndex}"
-          id="injectionTotal-${colorIndex}-${sizeIndex}">0</td>
-      `;
-    });
-
-    html += `<td class="line-total">—</td></tr>`;
-
-    // Fila Averiado
-    html += `<tr><th>Averiado</th>`;
-
-    lineSizes.forEach((size, sizeIndex) => {
-      html += `
-        <td class="line-size-${sizeIndex}">
-          <input type="number" min="0" step="1" value="0"
-            data-injection="bad"
-            data-color="${colorIndex}"
-            data-size="${sizeIndex}">
-        </td>
-      `;
-    });
-
-   html += `<td class="line-total injection-bad-number" id="injectionBadColor-${colorIndex}">0</td></tr>`;
-
-    // Fila Buenos y totales del color
-    html += `<tr><th>Buenos</th>`;
-
-    lineSizes.forEach((size, sizeIndex) => {
-      html += `
-        <td class="line-total line-size-${sizeIndex}"
-    id="injectionGood-${colorIndex}-${sizeIndex}">0</td>
-      `;
-    });
-
-    html += `
-  <td class="line-total" id="injectionGoodColor-${colorIndex}">0</td>
-</tr>
-
-    `;
-  });
-
-  html += `
-        </tbody>
-        <tfoot>
-          <tr>
-            <th colspan="2">Totales por talla</th>
-
-            ${lineSizes.map((size, sizeIndex) => `
-  <td class="line-total injection-summary line-size-${sizeIndex}">
-    <div>
-      <span id="injectionGoodSize-${sizeIndex}">0</span>
-    </div>
-    <div>
-      <span id="injectionBadSize-${sizeIndex}" class="injection-bad-number">0</span>
-    </div>
-  </td>
-`).join("")}
-
-            <td class="line-total injection-grand-total">
-  <div class="grand-result good">
-    Total Buenos <strong id="injectionGrandGood">0</strong>
-  </div>
-  <div class="grand-result bad">
-    Total Averiados <strong id="injectionGrandBad">0</strong>
-  </div>
-</td>
-          </tr>
-        </tfoot>
-      </table>
-    </div>
-  `;
-
-  container.innerHTML = html;
-  updateLineInjectionTotals();
-}
-
-function renderLineSummaryTable() {
-  const container = $("lineSummaryTableContainer");
-  if (!container) return;
-
-  let html = `
-    <div class="line-table-wrap">
-      <table class="line-table injection-table">
-        <thead>
-          <tr>
-            <th>Color</th>
-            <th>Concepto</th>
-            ${lineSizes.map((size, sizeIndex) =>
-              `<th class="line-size-${sizeIndex}">Talla ${size}</th>`
-            ).join("")}
-            <th>Totales</th>
-          </tr>
-        </thead>
-        <tbody>
-  `;
-
-  lineColors.forEach((color, colorIndex) => {
-    html += `
-      <tr>
-        <th rowspan="2">${color}</th>
-        <th class="line-program-label">Programadas</th>
-    `;
-
-    lineSizes.forEach((size, sizeIndex) => {
-      html += `
-        <td class="line-programmed line-size-${sizeIndex}"
-            id="summaryProgrammed-${colorIndex}-${sizeIndex}">0</td>
-      `;
-    });
-
-    html += `<td class="line-total">—</td></tr>`;
-    html += `<tr><th>Total</th>`;
-
-    lineSizes.forEach((size, sizeIndex) => {
-      html += `
-        <td class="line-total line-size-${sizeIndex}"
-            id="summaryTotal-${colorIndex}-${sizeIndex}">0</td>
-      `;
-    });
-
-    html += `
-      <td class="line-total"
-          id="summaryGoodColor-${colorIndex}">0</td>
-      </tr>
-    `;
-  });
-
-  html += `
-        </tbody>
-        <tfoot>
-          <tr>
-            <th colspan="2">Totales por talla</th>
-            ${lineSizes.map((size, sizeIndex) => `
-              <td class="line-total line-size-${sizeIndex}"
-                  id="summaryGoodSize-${sizeIndex}">0</td>
-            `).join("")}
-            <td class="line-total" id="summaryGrandGood">0</td>
-          </tr>
-        </tfoot>
-      </table>
-    </div>
-  `;
-
-  container.innerHTML = html;
-}
-
-
-function updateLineProgrammedValues() {
-  lineColors.forEach((color, colorIndex) => {
-  const programInputId = `lineProgram${colorIndex}`;
-    const value = Number($(programInputId)?.value || 0);
-
-    document.querySelectorAll(
-      `#lineTableContainer [data-program-color="${colorIndex}"]`
-    ).forEach(cell => {
-      cell.textContent = value;
-    });
-
-    lineSizes.forEach((size, sizeIndex) => {
-      const cell = $(`injectionProgrammed-${colorIndex}-${sizeIndex}`);
-      if (cell) cell.textContent = value;
-
-      const summaryCell = $(`summaryProgrammed-${colorIndex}-${sizeIndex}`);
-      if (summaryCell) summaryCell.textContent = value;
-    });
-  });
-}
-
-
-lineColors.forEach((color, colorIndex) => {
-  $(`lineProgram${colorIndex}`)?.addEventListener(
-    "input",
-    updateLineProgrammedValues
-  );
-});
-
-
-// Calcular producción, averiados y pares buenos
-function updateLineInjectionTotals() {
-  let grandGood = 0;
-  const goodSizeTotals = Array(lineSizes.length).fill(0);
-const badSizeTotals = Array(lineSizes.length).fill(0);
-
-  lineColors.forEach((color, colorIndex) => {
-    let goodColorTotal = 0;
-    let badColorTotal = 0;
-
-    lineSizes.forEach((size, sizeIndex) => {
-      const productionCell = $(
-        `lineCellTotal-${colorIndex}-${sizeIndex}`
-      );
-
-      const produced = Number(productionCell?.textContent || 0);
-
-      const badInput = document.querySelector(
-        `#lineInjectionTableContainer input[data-injection="bad"][data-color="${colorIndex}"][data-size="${sizeIndex}"]`
-      );
-
-      // Evitar que los averiados superen la producción
-if (badInput) {
-  badInput.min = 0;
-  badInput.max = produced;
-
-  let enteredBad = Math.max(
-    0,
-    Math.floor(Number(badInput.value || 0))
-  );
-
-  if (enteredBad > produced) {
-    enteredBad = produced;
-    badInput.value = produced;
+    if(!jobs.length)throw Error("Este lote no tiene formatos compatibles para descargar.");
+    const combined=XLSX.utils.book_new();
+    for(const job of jobs){
+      const sourceBook=await job.build();
+      for(const sourceSheetName of sourceBook.SheetNames){
+        const sourceSheet=sourceBook.Sheets[sourceSheetName];
+        const desired=job.name;
+        let sheetName=desired.slice(0,31),suffix=2;
+        while(combined.SheetNames.includes(sheetName)){
+          const ending=` (${suffix++})`;
+          sheetName=desired.slice(0,31-ending.length)+ending;
+        }
+        XLSX.utils.book_append_sheet(combined,sourceSheet,sheetName);
+      }
+    }
+    XLSX.writeFile(combined,formatDownloadName(latest.reference,latest.lot,"Todos los formatos"),{cellStyles:true});
+  }catch(error){
+    console.error("Error al descargar todos los formatos:",error);
+    alert(`No se pudo generar el Excel completo. ${error.message||"Verifica que los formatos y sus plantillas estén disponibles."}`);
+  }finally{
+    button.disabled=false;button.textContent=originalText;
   }
 }
 
-const bad = Math.min(
-  produced,
-  Math.max(0, Math.floor(Number(badInput?.value || 0)))
-);
+// EMPAQUE: recibe exclusivamente los BUENOS del formato de Pegue o Línea seleccionado.
+function empaqueSource(program,sourceFormat){
+  const source=pegueLineaSource(program),saved=getPegueLineaData(sourceFormat)[program.id]||{},defs=saved.defects||[];
+  const goods=source.names.map((_,i)=>source.sizes.map((_,j)=>Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0))));
+  return {...source,goods,sourceSaved:!!saved.savedAt};
+}
+function empaqueTitle(sourceFormat){return sourceFormat==='pegue'?'EMPAQUE DE PEGUE':'EMPAQUE DE LÍNEA'}
+function empaquePreviewHtml(program,sourceFormat){
+  const src=empaqueSource(program,sourceFormat),title=empaqueTitle(sourceFormat),esc=escapeHtml;
+  const rows=src.names.slice(0,5).map((c,i)=>{
+    const goods=src.goods[i]||[],sum=goods.reduce((a,b)=>a+(Number(b)||0),0);
+    return `<tr><th rowspan="2">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${src.sizes.slice(0,6).map(()=>`<td class="program">${esc(c.programming??'')}</td>`).join('')}<td class="na">N/A</td></tr><tr><th>TOTAL</th>${src.sizes.slice(0,6).map((_,j)=>`<td>${Number(goods[j])||0}</td>`).join('')}<td class="sum">${sum}</td></tr>`;
+  }).join('');
+  const bySize=src.sizes.slice(0,6).map((_,j)=>src.goods.reduce((sum,row)=>sum+(Number(row[j])||0),0));
+  return `<div class="cap-prev-sheet pl-preview-sheet"><h3>${title} - ${esc(program.reference)} - ${esc(program.lot)}</h3><table><thead><tr><th>COLOR</th><th>CONCEPTO</th>${src.sizes.slice(0,6).map(z=>`<th>${esc(z)}</th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${bySize.map(v=>`<td>${v}</td>`).join('')}<td>${bySize.reduce((a,b)=>a+b,0)}</td></tr></tfoot></table></div>`;
+}
+function renderEmpaqueEditor(program,host,sourceFormat){
+  const title=empaqueTitle(sourceFormat),src=empaqueSource(program,sourceFormat),esc=escapeHtml,id=`${sourceFormat}-${program.id}`;
+  const total=src.goods.flat().reduce((a,b)=>a+(Number(b)||0),0);
+  host.innerHTML=`<div class="capellada-editor pl-editor"><div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>${title}</h3><p class="muted">${esc(program.reference)} · Lote ${esc(program.lot)}</p></div><span class="capellada-save-state">Automático</span></div>
+  <p class="capellada-table-title"><strong>Información recibida de ${sourceFormat==='pegue'?'Pegue':'Línea'}</strong><span>Solo se trasladan los BUENOS. Colores, programación y tallas se recuperan automáticamente; no hay campos manuales.</span></p>
+  ${!src.plantSaved?'<p class="capellada-warning">Primero guarda Planta y luego guarda el registro de Pegue o Línea para tener los datos de origen actualizados.</p>':''}
+  ${!src.sourceSaved?'<p class="capellada-warning">Aún no hay un registro guardado de '+(sourceFormat==='pegue'?'Pegue':'Línea')+'. Se muestran los Buenos calculados con los datos disponibles.</p>':''}
+  <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table pl-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${src.sizes.slice(0,6).map(z=>`<th>${esc(z)}</th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${src.names.slice(0,5).map((c,i)=>`<tr><th rowspan="2">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${src.sizes.slice(0,6).map(()=>`<td class="pl-program">${esc(c.programming??'')}</td>`).join('')}<td class="pl-na">N/A</td></tr><tr><th>TOTAL</th>${src.sizes.slice(0,6).map((_,j)=>`<td>${Number(src.goods[i]?.[j])||0}</td>`).join('')}<td>${src.goods[i].reduce((a,b)=>a+(Number(b)||0),0)}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${src.sizes.slice(0,6).map((_,j)=>`<td>${src.goods.reduce((sum,row)=>sum+(Number(row[j])||0),0)}</td>`).join('')}<td>${total}</td></tr></tfoot></table></div>
+  <div class="capellada-actions"><button class="button secondary" type="button" id="refresh-empaque-${id}">↻ Actualizar datos</button><button class="button secondary" type="button" id="preview-empaque-${id}">Ver Excel</button><button class="button primary" type="button" id="download-empaque-${id}">↓ Descargar ${title} (.xlsx)</button></div>
+  <div class="capellada-preview" id="preview-empaque-pane-${id}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa de los Buenos actuales</span></div><div class="preview-sheet-wrap" id="preview-empaque-content-${id}">${empaquePreviewHtml(program,sourceFormat)}</div></div></div>`;
+  $(`refresh-empaque-${id}`).addEventListener('click',()=>renderEmpaqueEditor(program,host,sourceFormat));
+  const pane=$(`preview-empaque-pane-${id}`),previewButton=$(`preview-empaque-${id}`);
+  previewButton.addEventListener('click',()=>{pane.hidden=!pane.hidden;previewButton.textContent=pane.hidden?'Ver Excel':'Ocultar Excel';if(!pane.hidden)$(`preview-empaque-content-${id}`).innerHTML=empaquePreviewHtml(program,sourceFormat)});
+  $(`download-empaque-${id}`).addEventListener('click',async()=>{try{const wb=await buildEmpaqueWorkbook(program,sourceFormat);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert('No se pudo descargar el formato de Empaque. Comprueba la plantilla.') }});
+}
+async function buildEmpaqueWorkbook(program,sourceFormat){
+  const response=await fetch('templates/07_6_EMPAQUE.xlsx');if(!response.ok)throw Error('No se encontró la plantilla de Empaque');
+  const wb=XLSX.read(await response.arrayBuffer(),{type:'array',cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]],src=empaqueSource(program,sourceFormat),title=empaqueTitle(sourceFormat),cols=['C','E','G','I','K','M'];
+  const put=(cell,value)=>setCell(ws,cell,value),clear=cell=>{if(ws[cell]){ws[cell].v='';ws[cell].w='';ws[cell].t='s'}};
+  put('A1',`${title} - ${program.reference} - ${program.lot}`);
+  for(let j=0;j<6;j++)put(`${cols[j]}3`,src.sizes[j]||`TALLA ${j+1}`);
+  for(let i=0;i<5;i++){
+    const row=5+i*2,color=src.names[i],goods=src.goods[i]||[];
+    if(color){put(`A${row}`,color.name||`COLOR ${i+1}`);put(`B${row}`,'PROGRAMACIÓN');put(`O${row}`,'N/A');put(`B${row+1}`,'TOTAL');
+      for(let j=0;j<6;j++){const col=cols[j];if(j<src.sizes.length){put(`${col}${row}`,Number(color.programming)||0);put(`${col}${row+1}`,Number(goods[j])||0)}else{clear(`${col}${row}`);clear(`${col}${row+1}`)}}
+      put(`O${row+1}`,goods.reduce((a,b)=>a+(Number(b)||0),0));
+    }else{for(let rr=row;rr<=row+1;rr++)for(const col of ['A','B',...cols,'O'])clear(`${col}${rr}`)}
+  }
+  for(let j=0;j<6;j++)put(`${cols[j]}15`,src.names.reduce((sum,_,i)=>sum+(Number(src.goods[i]?.[j])||0),0));
+  put('O15',src.goods.flat().reduce((sum,v)=>sum+(Number(v)||0),0));
 
-      const good = produced - bad;
-
-      const summaryCell = $(`summaryTotal-${colorIndex}-${sizeIndex}`);
-if (summaryCell) summaryCell.textContent = good;
-
-      const totalCell = $(`injectionTotal-${colorIndex}-${sizeIndex}`);
-      const goodCell = $(`injectionGood-${colorIndex}-${sizeIndex}`);
-
-      if (totalCell) totalCell.textContent = produced;
-      if (goodCell) goodCell.textContent = good;
-
-      goodColorTotal += good;
-      badColorTotal += bad;
-
-      goodSizeTotals[sizeIndex] += good;
-      badSizeTotals[sizeIndex] += bad;
+  // Presentación del Excel de Empaque: limpia, legible y consistente
+  // con el formato original. No modifica los valores ni los cálculos.
+  const styleCell=(address,style)=>{
+    if(!ws[address]) ws[address]={t:'s',v:''};
+    ws[address].s={...(ws[address].s||{}),...style};
+  };
+  const navy='1F4E78', peach='FCE5CD', white='FFFFFF', line='7F9DB9';
+  const border=(color=line,weight='thin')=>({style:weight,color:{rgb:color}});
+  for(let r=1;r<=15;r++){
+    for(let c=0;c<16;c++){
+      const address=XLSX.utils.encode_cell({r:r-1,c});
+      styleCell(address,{alignment:{vertical:'center',wrapText:true}});
+    }
+  }
+  // Título principal
+  for(let c=0;c<16;c++){
+    styleCell(XLSX.utils.encode_cell({r:0,c}),{
+      fill:{patternType:'solid',fgColor:{rgb:peach}},
+      font:{name:'Arial',sz:13,bold:true,color:{rgb:navy}},
+      alignment:{horizontal:'center',vertical:'center'},
+      border:{bottom:border(navy,'medium')}
     });
-
-    const goodColorCell = $(`injectionGoodColor-${colorIndex}`);
-    const badColorCell = $(`injectionBadColor-${colorIndex}`);
-    const summaryColorCell = $(`summaryGoodColor-${colorIndex}`);
-if (summaryColorCell) summaryColorCell.textContent = goodColorTotal;
-
-    if (goodColorCell) goodColorCell.textContent = goodColorTotal;
-    if (badColorCell) badColorCell.textContent = badColorTotal;
-
-    grandGood += goodColorTotal;
-  });
-
-  goodSizeTotals.forEach((total, index) => {
-  const cell = $(`injectionGoodSize-${index}`);
-  if (cell) cell.textContent = total;
-
-  const summaryCell = $(`summaryGoodSize-${index}`);
-  if (summaryCell) summaryCell.textContent = total;
-});
-
-  badSizeTotals.forEach((total, index) => {
-    const cell = $(`injectionBadSize-${index}`);
-    if (cell) cell.textContent = total;
-  });
-
-  const grandCell = $("injectionGrandGood");
-  if (grandCell) grandCell.textContent = grandGood;
-
-  const grandBad = badSizeTotals.reduce((sum, total) => sum + total, 0);
-const badGrandCell = $("injectionGrandBad");
-if (badGrandCell) badGrandCell.textContent = grandBad;
-
-  const summaryGrandCell = $("summaryGrandGood");
-if (summaryGrandCell) summaryGrandCell.textContent = grandGood;
-}
-
-
-// Actualizar cuando el supervisor escriba averiados
-$("lineInjectionTableContainer")?.addEventListener("input", event => {
-  if (event.target.matches('input[data-injection="bad"]')) {
-    updateLineInjectionTotals();
   }
-});
-
-
-function updateLineTotals() {
-  let grandTotal = 0;
-  const sizeTotals = Array(lineSizes.length).fill(0);
-
-  lineColors.forEach((color, colorIndex) => {
-    let colorTotal = 0;
-
-    lineSizes.forEach((size, sizeIndex) => {
-      const inputs = document.querySelectorAll(
-        `#lineTableContainer input[data-color="${colorIndex}"][data-size="${sizeIndex}"]`
-      );
-
-      const first = Number(inputs[0]?.value || 0);
-      const second = Number(inputs[1]?.value || 0);
-      const total = first + second;
-
-      const cell = $(`lineCellTotal-${colorIndex}-${sizeIndex}`);
-      if (cell) cell.textContent = total;
-
-      colorTotal += total;
-      sizeTotals[sizeIndex] += total;
+  // Encabezados de tallas y total
+  for(let c=0;c<16;c++){
+    styleCell(XLSX.utils.encode_cell({r:2,c}),{
+      fill:{patternType:'solid',fgColor:{rgb:navy}},
+      font:{name:'Arial',sz:10,bold:true,color:{rgb:white}},
+      alignment:{horizontal:'center',vertical:'center',wrapText:true},
+      border:{top:border(navy,'medium'),bottom:border(navy,'medium')}
     });
+  }
+  // Secciones por color: fondo blanco y divisiones claras
+  for(let r=5;r<=14;r++){
+    for(let c=0;c<16;c++){
+      styleCell(XLSX.utils.encode_cell({r:r-1,c}),{
+        font:{name:'Arial',sz:10,color:{rgb:'222222'}},
+        alignment:{horizontal:c===0||c===1?'left':'center',vertical:'center'},
+        border:{bottom:border('D9E2F3','thin')}
+      });
+    }
+  }
+  for(let r=5;r<=13;r+=2){
+    for(let c=0;c<16;c++){
+      styleCell(XLSX.utils.encode_cell({r:r-1,c}),{
+        border:{top:border(navy,'medium')}
+      });
+    }
+    styleCell(`A${r}`,{font:{name:'Arial',sz:10,bold:true,color:{rgb:navy}}});
+    styleCell(`B${r}`,{font:{name:'Arial',sz:10,bold:true,color:{rgb:navy}}});
+    styleCell(`B${r+1}`,{font:{name:'Arial',sz:10,bold:true,color:{rgb:navy}}});
+  }
+  // Totales por color destacados sin cambiar el fondo blanco
+  for(let r=6;r<=14;r+=2){
+    for(let c=0;c<16;c++){
+      styleCell(XLSX.utils.encode_cell({r:r-1,c}),{
+        font:{name:'Arial',sz:10,bold:true,color:{rgb:'222222'}},
+        border:{bottom:border(navy,'medium')}
+      });
+    }
+  }
+  // Total general
+  for(let c=0;c<16;c++){
+    styleCell(XLSX.utils.encode_cell({r:14,c}),{
+      fill:{patternType:'solid',fgColor:{rgb:white}},
+      font:{name:'Arial',sz:10,bold:true,color:{rgb:navy}},
+      alignment:{horizontal:'center',vertical:'center'},
+      border:{top:border(navy,'medium'),bottom:border(navy,'medium')}
+    });
+  }
+  styleCell('A15',{alignment:{horizontal:'left',vertical:'center'}});
+  ws['!rows']=ws['!rows']||[];
+  ws['!rows'][0]={...(ws['!rows'][0]||{}),hpt:30};
+  ws['!rows'][2]={...(ws['!rows'][2]||{}),hpt:28};
+  for(let r=4;r<=13;r++)ws['!rows'][r]={...(ws['!rows'][r]||{}),hpt:24};
+  ws['!rows'][14]={...(ws['!rows'][14]||{}),hpt:27};
+  ws['!ref']='A1:P15';ws['!printArea']='A1:P15';
+  ws['!pageSetup']={...(ws['!pageSetup']||{}),orientation:'landscape',fitToWidth:1,fitToHeight:1};
+  ws['!margins']={left:0.25,right:0.25,top:0.5,bottom:0.5,header:0.2,footer:0.2};
+  return wb;
+}
 
-    const colorCell = $(`lineColorTotal-${colorIndex}`);
-    if (colorCell) colorCell.textContent = colorTotal;
-
-    grandTotal += colorTotal;
+// REGISTRO DE OPERARIOS: cada programación tiene su propio registro local.
+const OPERARIOS_KEY="kroki_registros_operarios_v1";
+let activeOperariosProgramId=null;
+function getOperariosData(){try{return JSON.parse(localStorage.getItem(OPERARIOS_KEY)||"{}")}catch{return {}}}
+function saveOperariosData(data){localStorage.setItem(OPERARIOS_KEY,JSON.stringify(data))}
+function programSizes(p){return String(p.sizes||"").split(/[,;\s]+/).map(x=>x.trim()).filter(Boolean)}
+function ensureOperariosLot(p){const data=getOperariosData();if(!data[p.id])data[p.id]={reference:p.reference,lot:p.lot,entries:[]};else{data[p.id].reference=p.reference;data[p.id].lot=p.lot;}saveOperariosData(data)}
+function renderOperariosLots(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));const data=getOperariosData();$("operariosLotList").innerHTML=lots.length?lots.map(p=>{const count=(data[p.id]?.entries||[]).length;return `<button class="operarios-lot-row" type="button" data-operarios-lot="${escapeHtml(p.id)}"><span><strong>${escapeHtml(p.reference)} - ${escapeHtml(p.lot)}</strong><small>${escapeHtml(programSizes(p).join(", ")||"Sin tallas") } · ${(p.colors||[]).length} colores · ${count} registro(s)</small></span><span class="button small-button">Abrir registro →</span></button>`}).join(""):'<div class="empty-lots"><strong>Aún no hay programaciones</strong><span>Primero crea y guarda un lote en Programación.</span></div>';$("operariosLotList").querySelectorAll("[data-operarios-lot]").forEach(b=>b.addEventListener("click",()=>openOperariosLot(b.dataset.operariosLot)));}
+function openOperariosLot(id){const p=getPrograms().find(x=>x.id===id);if(!p)return;ensureOperariosLot(p);activeOperariosProgramId=id;const detail=$("operariosDetail");detail.hidden=false;const sizes=programSizes(p),colors=(p.colors||[]).map(c=>c.name).filter(Boolean);detail.innerHTML=`<div class="operarios-detail-head"><div><p class="eyebrow">${escapeHtml(p.reference)}</p><h2>LOTE ${escapeHtml(p.lot)}</h2><p class="muted">Tallas: ${escapeHtml(sizes.join(", ")||"No definidas")} · Colores: ${escapeHtml(colors.join(", ")||"No definidos")}</p></div><button class="button secondary small-button" id="closeOperariosLot">Cerrar</button></div>
+<div class="operarios-form"><h3>Agregar operario a la tabla</h3><div class="operarios-fields"><label>Fecha<input type="date" id="opDate" value="${new Date().toISOString().slice(0,10)}"></label><label>Turno<select id="opShift"><option>MAÑANA</option><option>TARDE</option><option>NOCHE</option></select></label><label>Color<select id="opColor">${colors.map(c=>`<option>${escapeHtml(c)}</option>`).join("")}</select></label><label class="operator-name-field">Nombre del operario<input id="opName" type="text" placeholder="Nombre y apellido" autocomplete="off"></label></div>
+<div class="table-scroll"><table class="operarios-input-table"><thead><tr><th>Talla</th><th>Inyectadas (INT)</th><th>Malas</th><th>Buenas (auto.)</th></tr></thead><tbody id="operariosSizeInputs">${sizes.map((z,i)=>`<tr data-size-row="${escapeHtml(z)}"><th>${escapeHtml(z)}</th><td><input type="number" min="0" step="1" value="0" data-size="${escapeHtml(z)}" data-kind="injected"></td><td><input type="number" min="0" step="1" value="0" data-size="${escapeHtml(z)}" data-kind="bad"></td><td class="good-value" data-good="${escapeHtml(z)}">0</td></tr>`).join("")}</tbody></table></div>
+<div class="operarios-form-actions"><button class="button primary" id="addOperarioEntry" type="button">＋ Agregar operario a la tabla</button><button class="button secondary" id="clearOperarioForm" type="button">Limpiar campos</button></div><p class="library-footnote">Las buenas se calculan automáticamente: inyectadas menos malas. Las cantidades malas no pueden superar las inyectadas.</p></div>
+<div class="operarios-accumulated"><div class="operarios-detail-head"><h3>Registros acumulados</h3><button class="text-danger" id="clearOperariosEntries" type="button">Eliminar todos</button></div><div class="table-scroll" id="operariosAccumulated"></div><div class="operarios-export"><span>Un solo archivo para toda la producción del lote</span><button class="button primary" id="downloadOperariosExcel" type="button">↓ Descargar Excel (.xlsx)</button></div></div>`;
+$("closeOperariosLot").addEventListener("click",()=>{detail.hidden=true;activeOperariosProgramId=null;});
+$("operariosSizeInputs").addEventListener("input",e=>{const el=e.target;if(!el.matches("input"))return;const size=el.dataset.size;const row=el.closest("tr");const iny=Number(row.querySelector('[data-kind="injected"]').value)||0;const bad=Number(row.querySelector('[data-kind="bad"]').value)||0;row.querySelector(`[data-good="${CSS.escape(size)}"]`).textContent=Math.max(0,iny-bad);});
+$("addOperarioEntry").addEventListener("click",addOperarioEntry);$("clearOperarioForm").addEventListener("click",clearOperarioForm);$("clearOperariosEntries").addEventListener("click",clearOperariosEntries);$("downloadOperariosExcel").addEventListener("click",()=>downloadOperariosExcel(p).catch(e=>{console.error(e);alert("No se pudo generar el Excel. Revisa la plantilla y vuelve a intentar.")}));renderOperariosEntries(p);
+}
+function clearOperarioForm(){[...document.querySelectorAll("#operariosSizeInputs input")].forEach(x=>x.value=0);document.querySelectorAll("#operariosSizeInputs .good-value").forEach(x=>x.textContent="0");$("opName").value="";$("opName").focus();}
+function addOperarioEntry(){const p=getPrograms().find(x=>x.id===activeOperariosProgramId);if(!p)return;const name=$("opName").value.trim();if(!name){alert("Escribe el nombre del operario.");$("opName").focus();return;}const sizes=programSizes(p),quantities={};for(const size of sizes){const row=[...document.querySelectorAll("#operariosSizeInputs tr")].find(x=>x.dataset.sizeRow===size);const injected=Number(row.querySelector('[data-kind="injected"]').value)||0,bad=Number(row.querySelector('[data-kind="bad"]').value)||0;if(!Number.isInteger(injected)||!Number.isInteger(bad)||injected<0||bad<0||bad>injected){alert(`Revisa la talla ${size}: las malas no pueden superar las inyectadas.`);return;}quantities[size]={injected,bad,good:injected-bad};}const entry={id:makeId(),date:$("opDate").value,shift:$("opShift").value,color:$("opColor").value,operator:name,quantities,createdAt:new Date().toISOString()};const data=getOperariosData();data[p.id]??={reference:p.reference,lot:p.lot,entries:[]};data[p.id].entries.push(entry);saveOperariosData(data);clearOperarioForm();renderOperariosEntries(p);renderOperariosLots();}
+function renderOperariosEntries(p){const entries=getOperariosData()[p.id]?.entries||[],sizes=programSizes(p);const host=$("operariosAccumulated");if(!host)return;host.innerHTML=entries.length?`<table class="operarios-output-table"><thead><tr><th>N.º</th><th>Fecha</th><th>Turno</th><th>Color</th><th>Operario</th>${sizes.map(z=>`<th>${escapeHtml(z)} INY</th><th>${escapeHtml(z)} BUENO</th><th>${escapeHtml(z)} MALO</th>`).join("")}<th>Acción</th></tr></thead><tbody>${entries.map((e,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(e.date)}</td><td>${escapeHtml(e.shift)}</td><td>${escapeHtml(e.color)}</td><td>${escapeHtml(e.operator)}</td>${sizes.map(z=>`<td>${e.quantities[z]?.injected??0}</td><td>${e.quantities[z]?.good??0}</td><td>${e.quantities[z]?.bad??0}</td>`).join("")}<td><button type="button" class="text-danger" data-delete-operario="${e.id}">Eliminar</button></td></tr>`).join("")}</tbody></table>`:'<p class="muted">Todavía no hay operarios registrados en este lote.</p>';host.querySelectorAll("[data-delete-operario]").forEach(b=>b.addEventListener("click",()=>{const d=getOperariosData();d[p.id].entries=d[p.id].entries.filter(e=>e.id!==b.dataset.deleteOperario);saveOperariosData(d);renderOperariosEntries(p);renderOperariosLots();}));}
+function clearOperariosEntries(){if(!confirm("¿Eliminar todos los registros de operarios de este lote? Esta acción no se puede deshacer."))return;const d=getOperariosData();d[activeOperariosProgramId].entries=[];saveOperariosData(d);const p=getPrograms().find(x=>x.id===activeOperariosProgramId);renderOperariosEntries(p);renderOperariosLots();}
+function excelCol(n){let s="";while(n>0){let r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s;}
+async function downloadOperariosExcel(p){
+  if(!window.XLSX)throw Error("XLSX no disponible");
+  const res=await fetch("templates/08_REGISTROS_OPERARIOS.xlsx");if(!res.ok)throw Error("Plantilla no encontrada");
+  const wb=XLSX.read(await res.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]];
+  const entries=getOperariosData()[p.id]?.entries||[],sizes=programSizes(p);
+  const sizeStart0=5,totalStart0=sizeStart0+sizes.length*3,lastCol0=totalStart0+2;
+  const col=n=>excelCol(n+1),put=(r,c,v,style)=>{const a={t:typeof v==="number"?"n":"s",v};if(style)a.s=style;ws[col(c)+(r+1)]=a;};
+  const border={top:{style:"thin",color:{rgb:"202020"}},bottom:{style:"thin",color:{rgb:"202020"}},left:{style:"thin",color:{rgb:"202020"}},right:{style:"thin",color:{rgb:"202020"}}};
+  const base={font:{name:"Arial",sz:10,color:{rgb:"172321"}},alignment:{vertical:"center",horizontal:"center",wrapText:true},border};
+  const titleStyle={...base,font:{name:"Arial",sz:16,bold:true,color:{rgb:"102E49"}},fill:{patternType:"solid",fgColor:{rgb:"C9DFF2"}},alignment:{horizontal:"center",vertical:"center"},border:{...border,bottom:{style:"medium",color:{rgb:"172321"}}}};
+  const metaStyle={...base,font:{name:"Arial",sz:10,bold:true},fill:{patternType:"solid",fgColor:{rgb:"FFFFFF"}},alignment:{horizontal:"left",vertical:"center"}};
+  const headerStyle={...base,font:{name:"Arial",sz:10,bold:true,color:{rgb:"FFFFFF"}},fill:{patternType:"solid",fgColor:{rgb:"168EB4"}},border:{top:{style:"medium",color:{rgb:"172321"}},bottom:{style:"medium",color:{rgb:"172321"}},left:{style:"thin",color:{rgb:"172321"}},right:{style:"thin",color:{rgb:"172321"}}}};
+  const totalHeaderStyle={...headerStyle,fill:{patternType:"solid",fgColor:{rgb:"126D86"}}};
+  const totalStyle={...base,font:{name:"Arial",sz:10,bold:true,color:{rgb:"102E24"}},fill:{patternType:"solid",fgColor:{rgb:"D9EAD3"}},border:{top:{style:"medium",color:{rgb:"172321"}},bottom:{style:"medium",color:{rgb:"172321"}},left:{style:"thin",color:{rgb:"172321"}},right:{style:"thin",color:{rgb:"172321"}}}};
+  const rowFill={MAÑANA:"FFF2CC",TARDE:"EAD1DC",NOCHE:"C9DAF8"};
+  const rowStyle=(shift)=>({...base,fill:{patternType:"solid",fgColor:{rgb:rowFill[shift]||"FFFFFF"}},font:{name:"Arial",sz:10,color:{rgb:"172321"}},border});
+  const merges=[
+    {s:{r:0,c:0},e:{r:1,c:lastCol0}},
+    {s:{r:2,c:0},e:{r:2,c:2}},
+    {s:{r:2,c:3},e:{r:2,c:5}},
+    {s:{r:3,c:0},e:{r:4,c:0}},{s:{r:3,c:1},e:{r:4,c:1}},{s:{r:3,c:2},e:{r:4,c:2}},{s:{r:3,c:3},e:{r:4,c:3}},{s:{r:3,c:4},e:{r:4,c:4}}
+  ];
+  sizes.forEach((z,i)=>{const c=sizeStart0+i*3;merges.push({s:{r:3,c},e:{r:3,c:c+2}});});
+  merges.push({s:{r:3,c:totalStart0},e:{r:3,c:lastCol0}});
+  ws["!merges"]=merges;
+  // Título, fechas y encabezados de dos niveles.
+  put(0,0,`REGISTRO OPERARIOS - ${p.reference} - LOTE ${p.lot}`,titleStyle);
+  put(2,0,`FECHA DE INICIO: ${p.startDate||""}`,metaStyle);put(2,3,`FECHA DE FINALIZACIÓN: ${p.endDate||""}`,metaStyle);
+  ["N.º","FECHA","TURNO","COLOR","OPERARIO"].forEach((v,i)=>put(3,i,v,headerStyle));
+  sizes.forEach((z,i)=>{const c=sizeStart0+i*3;put(3,c,String(z),headerStyle);["INY","BUENO","MALO"].forEach((v,j)=>put(4,c+j,v,headerStyle));});
+  put(3,totalStart0,"TOTAL",totalHeaderStyle);["INY","BUENO","MALO"].forEach((v,j)=>put(4,totalStart0+j,v,totalHeaderStyle));
+  const firstDataRow=5,totalRow=firstDataRow+entries.length;
+  entries.forEach((e,i)=>{
+    const r=firstDataRow+i,sty=rowStyle(e.shift);
+    [i+1,e.date||"",e.shift||"",e.color||"",e.operator||""].forEach((v,c)=>put(r,c,v,sty));
+    sizes.forEach((z,j)=>{const c=sizeStart0+j*3,q=e.quantities?.[z]||{};put(r,c,Number(q.injected)||0,sty);put(r,c+1,Number(q.good)||0,sty);put(r,c+2,Number(q.bad)||0,sty);});
+    const sums=sizes.reduce((a,z)=>{const q=e.quantities?.[z]||{};a[0]+=Number(q.injected)||0;a[1]+=Number(q.good)||0;a[2]+=Number(q.bad)||0;return a;},[0,0,0]);sums.forEach((v,j)=>put(r,totalStart0+j,v,totalStyle));
   });
-
-  sizeTotals.forEach((total, index) => {
-    const cell = $(`lineSizeTotal-${index}`);
-    if (cell) cell.textContent = total;
-  });
-
-  if ($("lineTableTotal")) $("lineTableTotal").textContent = grandTotal;
-  if ($("lineGrandTotal")) $("lineGrandTotal").textContent = grandTotal;
-  updateLineInjectionTotals();
+  // Fila de totales: cada columna suma exactamente su propia talla y tipo.
+  put(totalRow,0,"TOTAL",totalStyle);
+  for(let c=1;c<5;c++)put(totalRow,c,"",totalStyle);
+  sizes.forEach((z,j)=>["injected","good","bad"].forEach((k,t)=>put(totalRow,sizeStart0+j*3+t,entries.reduce((sum,e)=>sum+(Number(e.quantities?.[z]?.[k])||0),0),totalStyle)));
+  ["injected","good","bad"].forEach((k,j)=>put(totalRow,totalStart0+j,entries.reduce((sum,e)=>sum+sizes.reduce((a,z)=>a+(Number(e.quantities?.[z]?.[k])||0),0),0),totalStyle));
+  ws["!ref"]=`A1:${col(lastCol0)}${totalRow+1}`;
+  ws["!cols"]=[{wch:7},{wch:13},{wch:12},{wch:18},{wch:22},...Array(sizes.length*3+3).fill({wch:11})];
+  ws["!rows"]=[{hpt:26},{hpt:12},{hpt:24},{hpt:23},{hpt:21},...Array(entries.length).fill({hpt:22}),{hpt:24}];
+  XLSX.writeFile(wb,formatDownloadName(p.reference,p.lot,"Registro de Operarios"),{cellStyles:true});
 }
+$("operariosBack").addEventListener("click",showHome);
 
-// Actualizar cálculos al escribir cantidades
-$("lineTableContainer")?.addEventListener("input", event => {
-  if (event.target.matches("input[type='number']")) {
-    updateLineTotals();
-  }
+function escapeHtml(value){return String(value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
+$("addFormatInput").addEventListener("change",event=>{
+  const file=event.target.files?.[0]; if(!file)return;
+  if(!/\.(xlsx|xls)$/i.test(file.name)){alert("Selecciona un archivo Excel (.xlsx o .xls).");return;}
+  const custom=getCustom();
+  const id="custom_"+Date.now();
+  const reader=new FileReader();
+  reader.onload=()=>{
+    custom.push({id,name:file.name.replace(/\.(xlsx|xls)$/i,""),desc:"Formato personalizado · "+file.name,fileName:file.name,url:reader.result,builtin:false});
+    try { localStorage.setItem(customKey,JSON.stringify(custom)); renderFormats(); }
+    catch { alert("El archivo es demasiado grande para guardarlo en el almacenamiento local del navegador."); }
+    event.target.value="";
+  };
+  reader.readAsDataURL(file);
 });
 
-function updateLineLotPrefix() {
-  const dateValue = $("lineDate")?.value;
-  const prefix = $("lineLotPrefix");
-  const sequence = $("lineLotSequence");
 
-  if (!dateValue || !prefix || !sequence) return;
+// INVENTARIO DE CAJAS: módulo independiente y compartido mediante Firestore.
+const INVENTORY_SEED = [{"id":"base_0_0","reference":"B15 GA.CC","category":"BABY","sort":0,"quantity":0},{"id":"base_0_1","reference":"B15 PG.CO","category":"BABY","sort":1,"quantity":0},{"id":"base_0_2","reference":"B32 CC","category":"BABY","sort":2,"quantity":0},{"id":"base_0_3","reference":"B32 CO","category":"BABY","sort":3,"quantity":0},{"id":"base_1_0","reference":"N15 GA.CC","category":"NIÑO","sort":1000,"quantity":0},{"id":"base_1_1","reference":"N15 PG.CO","category":"NIÑO","sort":1001,"quantity":0},{"id":"base_1_2","reference":"N21 CC","category":"NIÑO","sort":1002,"quantity":0},{"id":"base_1_3","reference":"N32 CC","category":"NIÑO","sort":1003,"quantity":0},{"id":"base_1_4","reference":"N32 CO","category":"NIÑO","sort":1004,"quantity":0},{"id":"base_1_5","reference":"N33-E.CC","category":"NIÑO","sort":1005,"quantity":0},{"id":"base_1_6","reference":"N33-E.CO","category":"NIÑO","sort":1006,"quantity":0},{"id":"base_2_0","reference":"J15 GA.CC","category":"JUVENIL","sort":2000,"quantity":0},{"id":"base_2_1","reference":"J15 PG.CO","category":"JUVENIL","sort":2001,"quantity":0},{"id":"base_2_2","reference":"J24 BL","category":"JUVENIL","sort":2002,"quantity":0},{"id":"base_2_3","reference":"J24 NE","category":"JUVENIL","sort":2003,"quantity":0},{"id":"base_2_4","reference":"J32 CC","category":"JUVENIL","sort":2004,"quantity":0},{"id":"base_2_5","reference":"J32 CO","category":"JUVENIL","sort":2005,"quantity":0},{"id":"base_2_6","reference":"J32 HK1","category":"JUVENIL","sort":2006,"quantity":0},{"id":"base_2_7","reference":"J33-E.CC1","category":"JUVENIL","sort":2007,"quantity":0},{"id":"base_2_8","reference":"J33-E.CO","category":"JUVENIL","sort":2008,"quantity":0},{"id":"base_3_0","reference":"W01-A","category":"DAMA","sort":3000,"quantity":0},{"id":"base_3_1","reference":"W02 CC","category":"DAMA","sort":3001,"quantity":0},{"id":"base_3_2","reference":"W04 HK1","category":"DAMA","sort":3002,"quantity":0},{"id":"base_3_3","reference":"W04 P1.CC","category":"DAMA","sort":3003,"quantity":0},{"id":"base_3_4","reference":"W04 P2A.CC","category":"DAMA","sort":3004,"quantity":0},{"id":"base_3_5","reference":"W04 P2L.CC","category":"DAMA","sort":3005,"quantity":0},{"id":"base_3_6","reference":"W06 CC","category":"DAMA","sort":3006,"quantity":0},{"id":"base_3_7","reference":"W08 BL N","category":"DAMA","sort":3007,"quantity":0},{"id":"base_3_8","reference":"W08 CC N","category":"DAMA","sort":3008,"quantity":0},{"id":"base_3_9","reference":"W11-P1.CC","category":"DAMA","sort":3009,"quantity":0},{"id":"base_3_10","reference":"W11-P2.CC","category":"DAMA","sort":3010,"quantity":0},{"id":"base_3_11","reference":"W12","category":"DAMA","sort":3011,"quantity":0},{"id":"base_3_12","reference":"W13 CC","category":"DAMA","sort":3012,"quantity":0},{"id":"base_3_13","reference":"W14 CC","category":"DAMA","sort":3013,"quantity":0},{"id":"base_3_14","reference":"W15 HK1","category":"DAMA","sort":3014,"quantity":0},{"id":"base_3_15","reference":"W15 L.CC","category":"DAMA","sort":3015,"quantity":0},{"id":"base_3_16","reference":"W15-TE.L.CC","category":"DAMA","sort":3016,"quantity":0},{"id":"base_3_17","reference":"W15 L.CCO","category":"DAMA","sort":3017,"quantity":0},{"id":"base_3_18","reference":"W15 PG.CO","category":"DAMA","sort":3018,"quantity":0},{"id":"base_3_19","reference":"W15-TE.PG.CO","category":"DAMA","sort":3019,"quantity":0},{"id":"base_3_20","reference":"W16 CC","category":"DAMA","sort":3020,"quantity":0},{"id":"base_3_21","reference":"W24 BL","category":"DAMA","sort":3021,"quantity":0},{"id":"base_3_22","reference":"W24 NE","category":"DAMA","sort":3022,"quantity":0},{"id":"base_3_23","reference":"W28 HK1","category":"DAMA","sort":3023,"quantity":0},{"id":"base_3_24","reference":"W29 CC","category":"DAMA","sort":3024,"quantity":0},{"id":"base_3_25","reference":"W29 CO","category":"DAMA","sort":3025,"quantity":0},{"id":"base_3_26","reference":"W30","category":"DAMA","sort":3026,"quantity":0},{"id":"base_3_27","reference":"W32 BL","category":"DAMA","sort":3027,"quantity":0},{"id":"base_3_28","reference":"W32 CC","category":"DAMA","sort":3028,"quantity":0},{"id":"base_3_29","reference":"W32-TE.CC","category":"DAMA","sort":3029,"quantity":0},{"id":"base_3_30","reference":"W32 CO","category":"DAMA","sort":3030,"quantity":0},{"id":"base_3_31","reference":"W32-TE.CO","category":"DAMA","sort":3031,"quantity":0},{"id":"base_3_32","reference":"W32 HK1","category":"DAMA","sort":3032,"quantity":0},{"id":"base_3_33","reference":"W33-E.CC","category":"DAMA","sort":3033,"quantity":0},{"id":"base_3_34","reference":"W33-E.CO","category":"DAMA","sort":3034,"quantity":0},{"id":"base_3_35","reference":"W33E-1","category":"DAMA","sort":3035,"quantity":0},{"id":"base_4_0","reference":"M03","category":"HOMBRE","sort":4000,"quantity":0},{"id":"base_4_1","reference":"M09","category":"HOMBRE","sort":4001,"quantity":0},{"id":"base_4_2","reference":"M10","category":"HOMBRE","sort":4002,"quantity":0},{"id":"base_4_3","reference":"M12","category":"HOMBRE","sort":4003,"quantity":0},{"id":"base_4_4","reference":"M14","category":"HOMBRE","sort":4004,"quantity":0},{"id":"base_4_5","reference":"M15 PG","category":"HOMBRE","sort":4005,"quantity":0},{"id":"base_4_6","reference":"M15-TE.PG","category":"HOMBRE","sort":4006,"quantity":0},{"id":"base_4_7","reference":"M16","category":"HOMBRE","sort":4007,"quantity":0},{"id":"base_4_8","reference":"M17","category":"HOMBRE","sort":4008,"quantity":0},{"id":"base_4_9","reference":"M20","category":"HOMBRE","sort":4009,"quantity":0},{"id":"base_4_10","reference":"M22 N","category":"HOMBRE","sort":4010,"quantity":0},{"id":"base_4_11","reference":"M24 BL","category":"HOMBRE","sort":4011,"quantity":0},{"id":"base_4_12","reference":"M24 NE","category":"HOMBRE","sort":4012,"quantity":0},{"id":"base_4_13","reference":"M26","category":"HOMBRE","sort":4013,"quantity":0},{"id":"base_4_14","reference":"M29","category":"HOMBRE","sort":4014,"quantity":0},{"id":"base_4_15","reference":"M32","category":"HOMBRE","sort":4015,"quantity":0},{"id":"base_4_16","reference":"M32-TE","category":"HOMBRE","sort":4016,"quantity":0},{"id":"base_4_17","reference":"M33-E","category":"HOMBRE","sort":4017,"quantity":0},{"id":"base_4_18","reference":"M33E-1","category":"HOMBRE","sort":4018,"quantity":0},{"id":"base_4_19","reference":"I18 A","category":"HOMBRE","sort":4019,"quantity":0},{"id":"base_4_20","reference":"I18 A 34","category":"HOMBRE","sort":4020,"quantity":0},{"id":"base_4_21","reference":"I18 A 35","category":"HOMBRE","sort":4021,"quantity":0},{"id":"base_4_22","reference":"I18 A 36","category":"HOMBRE","sort":4022,"quantity":0},{"id":"base_4_23","reference":"I18 A 37","category":"HOMBRE","sort":4023,"quantity":0},{"id":"base_4_24","reference":"I18 A 38","category":"HOMBRE","sort":4024,"quantity":0},{"id":"base_4_25","reference":"I18 A 39","category":"HOMBRE","sort":4025,"quantity":0},{"id":"base_4_26","reference":"I18 A 40","category":"HOMBRE","sort":4026,"quantity":0},{"id":"base_4_27","reference":"I18 A 41","category":"HOMBRE","sort":4027,"quantity":0},{"id":"base_4_28","reference":"I18 A 42","category":"HOMBRE","sort":4028,"quantity":0},{"id":"base_4_29","reference":"I18 A 43","category":"HOMBRE","sort":4029,"quantity":0},{"id":"base_4_30","reference":"I18 A 44","category":"HOMBRE","sort":4030,"quantity":0},{"id":"base_4_31","reference":"I18 BL","category":"HOMBRE","sort":4031,"quantity":0},{"id":"base_4_32","reference":"I18 BL 34","category":"HOMBRE","sort":4032,"quantity":0},{"id":"base_4_33","reference":"I18 BL 35","category":"HOMBRE","sort":4033,"quantity":0},{"id":"base_4_34","reference":"I18 BL 36","category":"HOMBRE","sort":4034,"quantity":0},{"id":"base_4_35","reference":"I18 BL 37","category":"HOMBRE","sort":4035,"quantity":0},{"id":"base_4_36","reference":"I18 BL 38","category":"HOMBRE","sort":4036,"quantity":0},{"id":"base_4_37","reference":"I18 BL 39","category":"HOMBRE","sort":4037,"quantity":0},{"id":"base_4_38","reference":"I18 BL 40","category":"HOMBRE","sort":4038,"quantity":0},{"id":"base_4_39","reference":"I18 BL 41","category":"HOMBRE","sort":4039,"quantity":0},{"id":"base_4_40","reference":"I18 BL 42","category":"HOMBRE","sort":4040,"quantity":0},{"id":"base_4_41","reference":"I18 BL 43","category":"HOMBRE","sort":4041,"quantity":0},{"id":"base_4_42","reference":"I18 BL 44","category":"HOMBRE","sort":4042,"quantity":0},{"id":"base_4_43","reference":"I18 NE","category":"HOMBRE","sort":4043,"quantity":0},{"id":"base_4_44","reference":"I18 NE 34","category":"HOMBRE","sort":4044,"quantity":0},{"id":"base_4_45","reference":"I18 NE 35","category":"HOMBRE","sort":4045,"quantity":0},{"id":"base_4_46","reference":"I18 NE 36","category":"HOMBRE","sort":4046,"quantity":0},{"id":"base_4_47","reference":"I18 NE 37","category":"HOMBRE","sort":4047,"quantity":0},{"id":"base_4_48","reference":"I18 NE 38","category":"HOMBRE","sort":4048,"quantity":0},{"id":"base_4_49","reference":"I18 NE 39","category":"HOMBRE","sort":4049,"quantity":0},{"id":"base_4_50","reference":"I18 NE 40","category":"HOMBRE","sort":4050,"quantity":0},{"id":"base_4_51","reference":"I18 NE 41","category":"HOMBRE","sort":4051,"quantity":0},{"id":"base_4_52","reference":"I18 NE 42","category":"HOMBRE","sort":4052,"quantity":0},{"id":"base_4_53","reference":"I18 NE 43","category":"HOMBRE","sort":4053,"quantity":0},{"id":"base_4_54","reference":"I18 NE 44","category":"HOMBRE","sort":4054,"quantity":0},{"id":"base_4_55","reference":"I19 BL","category":"HOMBRE","sort":4055,"quantity":0},{"id":"base_4_56","reference":"I19 BL 35","category":"HOMBRE","sort":4056,"quantity":0},{"id":"base_4_57","reference":"I19 BL 36","category":"HOMBRE","sort":4057,"quantity":0},{"id":"base_4_58","reference":"I19 BL 37","category":"HOMBRE","sort":4058,"quantity":0},{"id":"base_4_59","reference":"I19 BL 38","category":"HOMBRE","sort":4059,"quantity":0},{"id":"base_4_60","reference":"I19 BL 39","category":"HOMBRE","sort":4060,"quantity":0},{"id":"base_4_61","reference":"I19 BL 40","category":"HOMBRE","sort":4061,"quantity":0},{"id":"base_4_62","reference":"I19 BL 41","category":"HOMBRE","sort":4062,"quantity":0},{"id":"base_4_63","reference":"I19 BL 42","category":"HOMBRE","sort":4063,"quantity":0},{"id":"base_4_64","reference":"I19 BL 43","category":"HOMBRE","sort":4064,"quantity":0},{"id":"base_4_65","reference":"I19 BL 44","category":"HOMBRE","sort":4065,"quantity":0},{"id":"base_4_66","reference":"I19 NE","category":"HOMBRE","sort":4066,"quantity":0},{"id":"base_4_67","reference":"I19 NE 34","category":"HOMBRE","sort":4067,"quantity":0},{"id":"base_4_68","reference":"I19 NE 35","category":"HOMBRE","sort":4068,"quantity":0},{"id":"base_4_69","reference":"I19 NE 36","category":"HOMBRE","sort":4069,"quantity":0},{"id":"base_4_70","reference":"I19 NE 37","category":"HOMBRE","sort":4070,"quantity":0},{"id":"base_4_71","reference":"I19 NE 38","category":"HOMBRE","sort":4071,"quantity":0},{"id":"base_4_72","reference":"I19 NE 39","category":"HOMBRE","sort":4072,"quantity":0},{"id":"base_4_73","reference":"I19 NE 40","category":"HOMBRE","sort":4073,"quantity":0},{"id":"base_4_74","reference":"I19 NE 41","category":"HOMBRE","sort":4074,"quantity":0},{"id":"base_4_75","reference":"I19 NE 42","category":"HOMBRE","sort":4075,"quantity":0},{"id":"base_4_76","reference":"I19 NE 43","category":"HOMBRE","sort":4076,"quantity":0},{"id":"base_4_77","reference":"I19 NE 44","category":"HOMBRE","sort":4077,"quantity":0}];
+const INVENTORY_COLLECTION = "inventario_cajas";
+const INVENTORY_MOVEMENTS = "inventario_cajas_movimientos";
+const INVENTORY_META_COLLECTION = "inventario_cajas_meta";
+const INVENTORY_META_ID = "estado";
+const INVENTORY_GROUPS = ["BABY", "NIÑO", "JUVENIL", "DAMA", "HOMBRE"];
+// Referencias que representan el encabezado de un producto, no una existencia por talla.
+const INVENTORY_PRODUCT_HEADERS = new Set(["I18 A", "I18 BL", "I18 NE", "I19 BL", "I19 NE"]);
+let inventoryItems = [];
+let inventoryUnsubscribe = null;
+let inventoryReady = false;
+let inventoryBusy = false;
 
-  const [year, month] = dateValue.split("-");
-
-  prefix.textContent = year.slice(-2) + month;
-
-  if (sequence.dataset.year !== year) {
-    sequence.value = year === "2026" ? "155" : "001";
-    sequence.dataset.year = year;
-  }
+function inventoryId(category, reference) {
+  const normalized = `${category}_${reference}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  return `ref_${normalized}`.slice(0, 140);
 }
-
-// Abrir módulo Línea
-$("openLine")?.addEventListener("click", () => {
-  $("homeScreen").hidden = true;
-  $("productionView").hidden = true;
-  $("lineView").hidden = false;
-  if (!$("lineTableContainer").innerHTML.trim()) {
-  renderLineTable();
+function inventoryReferenceCompare(a, b) {
+  // Orden alfanumérico natural: B16 queda entre B15 y B32.
+  return String(a.reference || "").localeCompare(String(b.reference || ""), "es", { numeric: true, sensitivity: "base", ignorePunctuation: false });
 }
-
-  if ($("lineDate")) {
-  if (!$("lineDate").value) {
-    $("lineDate").value = new Date().toISOString().slice(0, 10);
-  }
-
-  updateLineLotPrefix();
-  $("lineDate").onchange = updateLineLotPrefix;
+function inventoryEscape(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function inventoryDate(value) {
+  if (!value) return "—";
+  const date = value.toDate ? value.toDate() : new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("es-CO", {dateStyle:"short", timeStyle:"short"}).format(date);
 }
-});
-
-// Regresar al menú principal
-$("backLineHome")?.addEventListener("click", () => {
-  $("lineView").hidden = true;
-  $("homeScreen").hidden = false;
-});
-
-// =====================================
-// EXPORTAR EXCEL DEL MÓDULO LÍNEA
-// =====================================
-
-
-$("exportLineExcel")?.addEventListener("click", exportLineExcel);
-
-async function exportLineExcel() {
-  if (typeof ExcelJS === "undefined") {
-    alert("No se pudo cargar ExcelJS. Revisa tu conexión a internet.");
+function setInventoryStatus(message, state="info") {
+  const el = $("inventorySyncStatus");
+  if (!el) return;
+  el.innerHTML = `<span class="sync-dot ${state}"></span>${inventoryEscape(message)}`;
+}
+function renderInventoryTable() {
+  const body = $("inventoryTableBody");
+  let number = 0, total = 0;
+  const html = INVENTORY_GROUPS.map(group => {
+    const rows = inventoryItems.filter(item => item.category === group && item.active !== false).sort(inventoryReferenceCompare);
+    if (!rows.length) return "";
+    const groupRows = rows.map(item => {
+      if (INVENTORY_PRODUCT_HEADERS.has(item.reference.trim().toLocaleUpperCase("es"))) {
+        return `<tr class="inventory-group-row inventory-product-header"><th colspan="3">${inventoryEscape(item.reference)}</th></tr>`;
+      }
+      number++;
+      const quantity = Number(item.quantity || 0);
+      total += quantity;
+      return `<tr><td>${number}</td><td>${inventoryEscape(item.reference)}</td><td class="inventory-quantity">${quantity.toLocaleString("es-CO")}</td></tr>`;
+    }).join("");
+    return `<tr class="inventory-group-row"><th colspan="3">${inventoryEscape(group)}</th></tr>${groupRows}`;
+  }).join("");
+  body.innerHTML = html || '<tr><td colspan="3" class="inventory-empty">No hay referencias registradas.</td></tr>';
+  $("inventoryGrandTotal").textContent = total.toLocaleString("es-CO");
+  renderInventoryReferenceManager();
+  refreshInventoryReferenceSelect();
+}
+async function downloadInventoryExcel() {
+  const button = $("downloadInventoryExcelButton");
+  if (!inventoryReady || inventoryBusy) {
+    alert("Espera a que el inventario termine de sincronizarse antes de descargarlo.");
     return;
   }
-
-  const reference = $("lineManualReference")?.value.trim() || "Sin referencia";
-  const prefix = $("lineLotPrefix")?.textContent.trim() || "";
-  const sequence = $("lineLotSequence")?.value || "001";
-  const lot = prefix + String(sequence).padStart(3, "0");
-
-  if (!lineSizes.length || !lineColors.length) {
-    alert("Primero selecciona las tallas y los colores.");
+  if (!window.XLSX) {
+    alert("No está disponible la herramienta para generar Excel. Verifica tu conexión y vuelve a intentarlo.");
     return;
   }
-
-  const button = $("exportLineExcel");
-  if (button) button.disabled = true;
-
+  const originalLabel = button.textContent;
+  button.disabled = true;
+  button.textContent = "Preparando Excel…";
   try {
-    const wb = new ExcelJS.Workbook();
-    wb.creator = "KROKICOL";
-    wb.subject = "Control de producción - Línea";
-    wb.calcProperties = { fullCalcOnLoad: true, forceFullCalc: true };
-
-    const border = {
-      top: { style: "thin", color: { argb: "FF9BA9A2" } },
-      bottom: { style: "thin", color: { argb: "FF9BA9A2" } },
-      left: { style: "thin", color: { argb: "FF9BA9A2" } },
-      right: { style: "thin", color: { argb: "FF9BA9A2" } }
-    };
-
-    const colors = {
-      blue: "FF1687B8",
-      lightBlue: "FFD9EAF2",
-      green: "FFD9EAD3",
-      text: "FF18332D",
-      bad: "FFB04438",
-      white: "FFFFFFFF"
-    };
-
-    function setupSheet(ws, lastCol) {
-      ws.views = [{ state: "normal", showGridLines: false }];
-
-      ws.mergeCells(1, 1, 1, lastCol);
-      ws.getCell(1, 1).value = "Referencia y lote";
-      ws.getCell(1, 1).font = {
-        name: "Arial", size: 13, bold: true, color: { argb: colors.white }
-      };
-      ws.getCell(1, 1).fill = {
-        type: "pattern", pattern: "solid", fgColor: { argb: colors.blue }
-      };
-      ws.getCell(1, 1).alignment = { horizontal: "center", vertical: "middle" };
-
-      ws.mergeCells(2, 1, 2, lastCol);
-      ws.getCell(2, 1).value = `${reference} - ${lot}`;
-      ws.getCell(2, 1).font = {
-        name: "Arial", size: 12, bold: true, color: { argb: colors.text }
-      };
-      ws.getCell(2, 1).alignment = { horizontal: "center", vertical: "middle" };
-
-      ws.getRow(1).height = 25;
-      ws.getRow(2).height = 23;
-    }
-
-    function styleCell(cell, options = {}) {
-      cell.border = border;
-      cell.font = {
-        name: "Arial",
-        size: 10,
-        color: { argb: colors.text },
-        ...options.font
-      };
-      cell.alignment = {
-        vertical: "middle",
-        horizontal: "center",
-        wrapText: true,
-        ...options.alignment
-      };
-
-      if (options.fill) {
-        cell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: options.fill }
-        };
-      }
-    }
-
-    function styleHeader(ws, row, lastCol) {
-      for (let col = 1; col <= lastCol; col++) {
-        styleCell(ws.getCell(row, col), {
-          fill: colors.blue,
-          font: { bold: true, color: { argb: colors.white } }
-        });
-      }
-    }
-
-    function getNumber(id) {
-      return Number($(id)?.textContent || 0);
-    }
-
-    function getInput(selector) {
-      return Number(document.querySelector(selector)?.value || 0);
-    }
-
-    // =====================================
-    // HOJA 1: PLANTA
-    // =====================================
-
-    const plantaCols = 2 + lineSizes.length * 3;
-    const planta = wb.addWorksheet("Planta");
-
-    setupSheet(planta, plantaCols);
-
-    planta.mergeCells(4, 1, 5, 1);
-    planta.getCell(4, 1).value = "Color";
-
-    lineSizes.forEach((size, i) => {
-      const col = 2 + i * 3;
-      planta.mergeCells(4, col, 4, col + 2);
-      planta.getCell(4, col).value = `Talla ${size}`;
-
-      planta.getCell(5, col).value = "Cantidad 1";
-      planta.getCell(5, col + 1).value = "Cantidad 2";
-      planta.getCell(5, col + 2).value = "Total";
-    });
-
-    planta.mergeCells(4, plantaCols, 5, plantaCols);
-    planta.getCell(4, plantaCols).value = "Total color";
-
-    styleHeader(planta, 4, plantaCols);
-    styleHeader(planta, 5, plantaCols);
-
-    let plantaRow = 6;
-
-    lineColors.forEach((color, colorIndex) => {
-      const programRow = plantaRow++;
-
-      planta.getCell(programRow, 1).value = "Programadas";
-
-      lineSizes.forEach((size, sizeIndex) => {
-        const col = 2 + sizeIndex * 3;
-        planta.mergeCells(programRow, col, programRow, col + 2);
-        planta.getCell(programRow, col).value =
-          getInput(`#lineProgram${colorIndex}`);
-      });
-
-      const dataRow = plantaRow++;
-      planta.getCell(dataRow, 1).value = color;
-
-      lineSizes.forEach((size, sizeIndex) => {
-        const col = 2 + sizeIndex * 3;
-
-        const first = getInput(
-          `#lineTableContainer input[data-color="${colorIndex}"][data-size="${sizeIndex}"][data-slot="1"]`
-        );
-
-        const second = getInput(
-          `#lineTableContainer input[data-color="${colorIndex}"][data-size="${sizeIndex}"][data-slot="2"]`
-        );
-
-        planta.getCell(dataRow, col).value = first;
-        planta.getCell(dataRow, col + 1).value = second;
-        planta.getCell(dataRow, col + 2).value = {
-          formula: `SUM(${planta.getCell(dataRow, col).address}:${planta.getCell(dataRow, col + 1).address})`,
-          result: first + second
-        };
-      });
-
-      const plantaTotalColor = lineSizes.reduce((sum, size, sizeIndex) => {
-        const first = getInput(`#lineTableContainer input[data-color="${colorIndex}"][data-size="${sizeIndex}"][data-slot="1"]`);
-        const second = getInput(`#lineTableContainer input[data-color="${colorIndex}"][data-size="${sizeIndex}"][data-slot="2"]`);
-        return sum + first + second;
-      }, 0);
-      const plantaTotalParts = lineSizes.map((size, sizeIndex) =>
-        planta.getCell(dataRow, 4 + sizeIndex * 3).address
-      );
-      planta.getCell(dataRow, plantaCols).value = {
-        formula: plantaTotalParts.join("+"),
-        result: plantaTotalColor
-      };
-    });
-
-    const plantaTotalRow = plantaRow;
-    planta.getCell(plantaTotalRow, 1).value = "Total por talla";
-
-    lineSizes.forEach((size, i) => {
-      const col = 2 + i * 3;
-      planta.mergeCells(plantaTotalRow, col, plantaTotalRow, col + 2);
-      const dataRows = lineColors.map((color, colorIndex) => 7 + colorIndex * 2);
-      const totalCells = dataRows.map(row => planta.getCell(row, col + 2).address);
-      const cachedTotal = lineColors.reduce((sum, color, colorIndex) => {
-        const first = getInput(`#lineTableContainer input[data-color="${colorIndex}"][data-size="${i}"][data-slot="1"]`);
-        const second = getInput(`#lineTableContainer input[data-color="${colorIndex}"][data-size="${i}"][data-slot="2"]`);
-        return sum + first + second;
-      }, 0);
-      planta.getCell(plantaTotalRow, col).value = {
-        formula: totalCells.join("+"),
-        result: cachedTotal
-      };
-    });
-
-    const plantaGrandTotal = lineColors.reduce((sum, color, colorIndex) =>
-      sum + lineSizes.reduce((sub, size, sizeIndex) =>
-        sub +
-        getInput(`#lineTableContainer input[data-color="${colorIndex}"][data-size="${sizeIndex}"][data-slot="1"]`) +
-        getInput(`#lineTableContainer input[data-color="${colorIndex}"][data-size="${sizeIndex}"][data-slot="2"]`), 0), 0);
-    const plantaColorTotals = lineColors.map((color, colorIndex) =>
-      planta.getCell(7 + colorIndex * 2, plantaCols).address
-    );
-    planta.getCell(plantaTotalRow, plantaCols).value = {
-      formula: plantaColorTotals.join("+"),
-      result: plantaGrandTotal
-    };
-
-    // =====================================
-    // HOJA 2: LÍNEA
-    // =====================================
-
-    const lineCols = lineSizes.length + 3;
-    const linea = wb.addWorksheet("Línea");
-
-    setupSheet(linea, lineCols);
-
-    ["Color", "Concepto", ...lineSizes.map(s => `Talla ${s}`), "Totales"]
-      .forEach((value, i) => {
-        linea.getCell(4, i + 1).value = value;
-      });
-
-    styleHeader(linea, 4, lineCols);
-
-    let lineaRow = 5;
-
-    lineColors.forEach((color, colorIndex) => {
-      const firstRow = lineaRow;
-
-      const concepts = [
-        "Programadas",
-        "Inyectadas",
-        "Averiado",
-        "Buenos"
-      ];
-
-      concepts.forEach((concept, conceptIndex) => {
-        const row = lineaRow++;
-
-        if (conceptIndex === 0) {
-          linea.mergeCells(firstRow, 1, firstRow + 3, 1);
-          linea.getCell(firstRow, 1).value = color;
+    const rows = [["INVENTARIO DE CAJAS"], ["Última actualización", $("inventoryLastUser").textContent, "Fecha", $("inventoryLastDate").textContent], [], ["N.º", "REFERENCIA", "CANTIDAD"]];
+    let number = 0;
+    let total = 0;
+    INVENTORY_GROUPS.forEach(group => {
+      const items = inventoryItems
+        .filter(item => item.category === group && item.active !== false)
+        .sort(inventoryReferenceCompare);
+      if (!items.length) return;
+      rows.push([group]);
+      items.forEach(item => {
+        const reference = String(item.reference || "").trim();
+        if (INVENTORY_PRODUCT_HEADERS.has(reference.toLocaleUpperCase("es"))) {
+          rows.push([reference]);
+          return;
         }
-
-        linea.getCell(row, 2).value = concept;
-
-        lineSizes.forEach((size, sizeIndex) => {
-          const col = sizeIndex + 3;
-          let value = 0;
-
-          if (conceptIndex === 0) {
-            value = getInput(`#lineProgram${colorIndex}`);
-          } else if (conceptIndex === 1) {
-            value = getNumber(`injectionTotal-${colorIndex}-${sizeIndex}`);
-          } else if (conceptIndex === 2) {
-            value = getInput(
-              `#lineInjectionTableContainer input[data-injection="bad"][data-color="${colorIndex}"][data-size="${sizeIndex}"]`
-            );
-          } else {
-            value = getNumber(`injectionGood-${colorIndex}-${sizeIndex}`);
-          }
-
-          if (conceptIndex === 1) {
-            const plantaDataRow = 7 + colorIndex * 2;
-            const plantaTotalCol = 4 + sizeIndex * 3;
-            linea.getCell(row, col).value = {
-              formula: `'Planta'!${planta.getCell(plantaDataRow, plantaTotalCol).address}`,
-              result: value
-            };
-          } else if (conceptIndex === 3) {
-            const injected = getNumber(`injectionTotal-${colorIndex}-${sizeIndex}`);
-            const bad = getInput(
-              `#lineInjectionTableContainer input[data-injection="bad"][data-color="${colorIndex}"][data-size="${sizeIndex}"]`
-            );
-            linea.getCell(row, col).value = {
-              formula: `${linea.getCell(row - 2, col).address}-${linea.getCell(row - 1, col).address}`,
-              result: injected - bad
-            };
-          } else {
-            linea.getCell(row, col).value = value;
-          }
-
-          if (conceptIndex === 2) {
-            styleCell(linea.getCell(row, col), {
-              font: { color: { argb: colors.bad } }
-            });
-          }
-        });
-
-        const totalCol = lineCols;
-
-        if (conceptIndex === 0 || conceptIndex === 1) {
-          linea.getCell(row, totalCol).value = "—";
-        } else if (conceptIndex === 2) {
-          const badCells = lineSizes.map((size, sizeIndex) =>
-            linea.getCell(row, sizeIndex + 3).address
-          );
-          linea.getCell(row, totalCol).value = {
-            formula: badCells.join("+"),
-            result: getNumber(`injectionBadColor-${colorIndex}`)
-          };
-          styleCell(linea.getCell(row, totalCol), {
-            font: { bold: true, color: { argb: colors.bad } }
-          });
-        } else {
-          const goodCells = lineSizes.map((size, sizeIndex) =>
-            linea.getCell(row, sizeIndex + 3).address
-          );
-          linea.getCell(row, totalCol).value = {
-            formula: goodCells.join("+"),
-            result: getNumber(`injectionGoodColor-${colorIndex}`)
-          };
-        }
+        number += 1;
+        const quantity = Number(item.quantity || 0);
+        total += quantity;
+        rows.push([number, reference, quantity]);
       });
     });
+    rows.push(["TOTAL DE CAJAS", "", total]);
 
-    ["Total buenos", "Total averiados"].forEach((label, index) => {
-      const row = lineaRow++;
-
-      linea.mergeCells(row, 1, row, 2);
-      linea.getCell(row, 1).value = label;
-
-      lineSizes.forEach((size, sizeIndex) => {
-        const id = index === 0
-          ? `injectionGoodSize-${sizeIndex}`
-          : `injectionBadSize-${sizeIndex}`;
-
-        const cached = getNumber(id);
-        const sourceCells = lineColors.map((color, colorIndex) => {
-          const sourceRow = 5 + colorIndex * 4 + (index === 0 ? 3 : 2);
-          return linea.getCell(sourceRow, sizeIndex + 3).address;
-        });
-        linea.getCell(row, sizeIndex + 3).value = {
-          formula: sourceCells.join("+"),
-          result: cached
-        };
-
-        if (index === 1) {
-          styleCell(linea.getCell(row, sizeIndex + 3), {
-            font: { bold: true, color: { argb: colors.bad } }
-          });
-        }
-      });
-
-      const cachedGrand = getNumber(
-        index === 0 ? "injectionGrandGood" : "injectionGrandBad"
-      );
-      const sourceTotalCells = lineColors.map((color, colorIndex) => {
-        const sourceRow = 5 + colorIndex * 4 + (index === 0 ? 3 : 2);
-        return linea.getCell(sourceRow, lineCols).address;
-      });
-      linea.getCell(row, lineCols).value = {
-        formula: sourceTotalCells.join("+"),
-        result: cachedGrand
-      };
-    });
-
-    // =====================================
-    // HOJA 3: EMPAQUE
-    // =====================================
-
-    const empaque = wb.addWorksheet("Empaque");
-    const empaqueCols = lineSizes.length + 3;
-
-    setupSheet(empaque, empaqueCols);
-
-    ["Color", "Concepto", ...lineSizes.map(s => `Talla ${s}`), "Totales"]
-      .forEach((value, i) => {
-        empaque.getCell(4, i + 1).value = value;
-      });
-
-    styleHeader(empaque, 4, empaqueCols);
-
-    let empaqueRow = 5;
-
-    lineColors.forEach((color, colorIndex) => {
-      const firstRow = empaqueRow;
-
-      ["Programadas", "Total"].forEach((concept, conceptIndex) => {
-        const row = empaqueRow++;
-
-        if (conceptIndex === 0) {
-          empaque.mergeCells(firstRow, 1, firstRow + 1, 1);
-          empaque.getCell(firstRow, 1).value = color;
-        }
-
-        empaque.getCell(row, 2).value = concept;
-
-        lineSizes.forEach((size, sizeIndex) => {
-          const value = conceptIndex === 0
-            ? getInput(`#lineProgram${colorIndex}`)
-            : getNumber(`summaryTotal-${colorIndex}-${sizeIndex}`);
-
-          if (conceptIndex === 1) {
-            const lineaBuenosRow = 5 + colorIndex * 4 + 3;
-            empaque.getCell(row, sizeIndex + 3).value = {
-              formula: `'Línea'!${linea.getCell(lineaBuenosRow, sizeIndex + 3).address}`,
-              result: value
-            };
-          } else {
-            empaque.getCell(row, sizeIndex + 3).value = value;
-          }
-        });
-
-        if (conceptIndex === 0) {
-          empaque.getCell(row, empaqueCols).value = "—";
-        } else {
-          const empaqueCells = lineSizes.map((size, sizeIndex) =>
-            empaque.getCell(row, sizeIndex + 3).address
-          );
-          empaque.getCell(row, empaqueCols).value = {
-            formula: empaqueCells.join("+"),
-            result: getNumber(`summaryGoodColor-${colorIndex}`)
-          };
-        }
-      });
-    });
-
-    const empaqueTotalRow = empaqueRow;
-
-    empaque.mergeCells(empaqueTotalRow, 1, empaqueTotalRow, 2);
-    empaque.getCell(empaqueTotalRow, 1).value = "Totales por talla";
-
-    lineSizes.forEach((size, sizeIndex) => {
-      const sourceCells = lineColors.map((color, colorIndex) => {
-        const dataRow = 6 + colorIndex * 2;
-        return empaque.getCell(dataRow, sizeIndex + 3).address;
-      });
-      empaque.getCell(empaqueTotalRow, sizeIndex + 3).value = {
-        formula: sourceCells.join("+"),
-        result: getNumber(`summaryGoodSize-${sizeIndex}`)
-      };
-    });
-
-    const empaqueGrandCells = lineColors.map((color, colorIndex) =>
-      empaque.getCell(6 + colorIndex * 2, empaqueCols).address
-    );
-    empaque.getCell(empaqueTotalRow, empaqueCols).value = {
-      formula: empaqueGrandCells.join("+"),
-      result: getNumber("summaryGrandGood")
-    };
-
-
-
-
-    // =====================================
-    // DISEÑO FINAL: fiel al Excel de referencia
-    // =====================================
-
-    const referenceStyle = {
-      blue: "FF1687B8",
-      dark: "FF18332D",
-      red: "FFB04438",
-      white: "FFFFFFFF",
-      border: "FF9BA9A2"
-    };
-
-    const thinBorder = {
-      top: { style: "thin", color: { argb: referenceStyle.border } },
-      bottom: { style: "thin", color: { argb: referenceStyle.border } },
-      left: { style: "thin", color: { argb: referenceStyle.border } },
-      right: { style: "thin", color: { argb: referenceStyle.border } }
-    };
-
-    function applyReferenceBase(ws, lastRow, lastCol) {
-      for (let row = 1; row <= lastRow; row++) {
-        for (let col = 1; col <= lastCol; col++) {
-          const cell = ws.getCell(row, col);
-          cell.font = {
-            name: "Arial",
-            size: 10,
-            bold: false,
-            color: { argb: referenceStyle.dark }
-          };
-          cell.fill = {
-            type: "pattern",
-            pattern: "solid",
-            fgColor: { argb: referenceStyle.white }
-          };
-          cell.alignment = {
-            vertical: "middle",
-            horizontal: "center",
-            wrapText: true
-          };
-          cell.border = thinBorder;
-        }
-      }
-
-      // Franja superior azul, igual al archivo modelo.
-      ws.getCell(1, 1).fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: referenceStyle.blue }
-      };
-      ws.getCell(1, 1).font = {
-        name: "Arial",
-        size: 10,
-        bold: false,
-        color: { argb: referenceStyle.dark }
-      };
-      ws.getRow(1).height = 20;
-      ws.getRow(2).height = 20;
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    const lastRow = rows.length;
+    ws["!merges"] = [{s:{r:0,c:0},e:{r:0,c:2}}];
+    // Combinar las filas de categoría y los encabezados de producto.
+    for (let r = 4; r < lastRow - 1; r++) {
+      if (rows[r].length === 1) ws["!merges"].push({s:{r,c:0},e:{r,c:2}});
     }
-
-    function applyReferenceHeader(ws, row, lastCol) {
-      for (let col = 1; col <= lastCol; col++) {
-        const cell = ws.getCell(row, col);
-        cell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: referenceStyle.blue }
-        };
-        cell.font = {
-          name: "Arial",
-          size: 10,
-          bold: true,
-          color: { argb: referenceStyle.white }
-        };
-        cell.border = thinBorder;
-        cell.alignment = {
-          vertical: "middle",
-          horizontal: "center",
-          wrapText: true
-        };
+    ws["!cols"] = [{wch:10},{wch:30},{wch:18}];
+    ws["!rows"] = rows.map((_,i)=>({hpt:i===0?26:(i===2?8:21)}));
+    const border = {top:{style:"thin",color:{rgb:"18201E"}},bottom:{style:"thin",color:{rgb:"18201E"}},left:{style:"thin",color:{rgb:"18201E"}},right:{style:"thin",color:{rgb:"18201E"}}};
+    const setStyle = (r,c,style) => { const addr=XLSX.utils.encode_cell({r,c}); ws[addr] ||= {t:"s",v:""}; ws[addr].s={...(ws[addr].s||{}),...style,border}; };
+    for (let c=0;c<3;c++) setStyle(0,c,{fill:{fgColor:{rgb:"173D35"}},font:{bold:true,color:{rgb:"FFFFFF"},sz:16},alignment:{horizontal:"center",vertical:"center"}});
+    [0,1,2,3].forEach(c=>{ if(c<3) setStyle(1,c,{font:{bold:c===0||c===2,color:{rgb:"46534F"}},alignment:{vertical:"center"}}); });
+    for (let c=0;c<3;c++) setStyle(3,c,{fill:{fgColor:{rgb:"EAF1ED"}},font:{bold:true,color:{rgb:"173D35"}},alignment:{horizontal:"center",vertical:"center"}});
+    for (let r=4;r<lastRow-1;r++) {
+      if (rows[r].length===1) {
+        for(let c=0;c<3;c++) setStyle(r,c,{fill:{fgColor:{rgb:"D8E8F2"}},font:{bold:true,color:{rgb:"152C3C"}},alignment:{horizontal:"center",vertical:"center"}});
+      } else {
+        const fill = ((r-4)%2===0)?"FFFFFF":"F5F6F5";
+        for(let c=0;c<3;c++) setStyle(r,c,{fill:{fgColor:{rgb:fill}},font:{color:{rgb:"18201E"},bold:c===2},alignment:{horizontal:"center",vertical:"center"},numFmt:c===2?'#,##0':'General'});
       }
     }
-
-    function applyReferenceRed(cell, bold = false) {
-      cell.font = {
-        name: "Arial",
-        size: 10,
-        bold,
-        color: { argb: referenceStyle.red }
-      };
-    }
-
-    // Dimensiones sencillas, siguiendo el Excel modelo:
-    // primera columna amplia para colores, segunda para conceptos y
-    // columnas de tallas uniformes. Sin filtros ni paneles congelados.
-    function applySimpleDimensions(ws, lastRow, lastCol, isPlanta = false) {
-      ws.getColumn(1).width = 22;
-      if (!isPlanta && lastCol >= 2) ws.getColumn(2).width = 14;
-      if (isPlanta && lastCol >= 2) ws.getColumn(2).width = 14;
-      for (let col = isPlanta ? 3 : 3; col <= lastCol; col++) {
-        ws.getColumn(col).width = 13;
-      }
-      ws.getRow(1).height = 25;
-      ws.getRow(2).height = 23;
-      ws.getRow(4).height = 22;
-      if (isPlanta) ws.getRow(5).height = 22;
-      const firstDataRow = isPlanta ? 6 : 5;
-      for (let row = firstDataRow; row <= lastRow; row++) {
-        ws.getRow(row).height = 22;
-      }
-    }
-
-    applySimpleDimensions(planta, plantaTotalRow, plantaCols, true);
-    applySimpleDimensions(linea, lineaRow - 1, lineCols, false);
-    applySimpleDimensions(empaque, empaqueTotalRow, empaqueCols, false);
-
-    // HOJA 1 - PLANTA
-    applyReferenceBase(planta, plantaTotalRow, plantaCols);
-    applyReferenceHeader(planta, 4, plantaCols);
-    applyReferenceHeader(planta, 5, plantaCols);
-
-    // Solo la fila final de totales va en negrita, como en el modelo.
-    for (let col = 1; col <= plantaCols; col++) {
-      planta.getCell(plantaTotalRow, col).font = {
-        name: "Arial",
-        size: 10,
-        bold: true,
-        color: { argb: referenceStyle.dark }
-      };
-    }
-
-    // HOJA 2 - LÍNEA
-    applyReferenceBase(linea, lineaRow - 1, lineCols);
-    applyReferenceHeader(linea, 4, lineCols);
-
-    // Averiados: únicamente las cantidades se muestran en rojo.
-    lineColors.forEach((color, colorIndex) => {
-      const badRow = 5 + colorIndex * 4 + 2;
-      for (let col = 3; col <= lineCols; col++) {
-        applyReferenceRed(linea.getCell(badRow, col), col === lineCols);
-      }
-    });
-
-    // Las etiquetas de los totales generales van en negrita.
-    // Los valores de "Total averiados" van en rojo y negrita;
-    // el total general de la última columna permanece oscuro.
-    const lineaTotalsStart = 5 + lineColors.length * 4;
-    for (let col = 1; col <= lineCols; col++) {
-      linea.getCell(lineaTotalsStart, col).font = {
-        name: "Arial",
-        size: 10,
-        bold: col === 1,
-        color: { argb: referenceStyle.dark }
-      };
-      linea.getCell(lineaTotalsStart + 1, col).font = {
-        name: "Arial",
-        size: 10,
-        bold: col === 1,
-        color: { argb: referenceStyle.dark }
-      };
-    }
-    for (let col = 3; col < lineCols; col++) {
-      applyReferenceRed(linea.getCell(lineaTotalsStart + 1, col), true);
-    }
-
-    // HOJA 3 - EMPAQUE
-    applyReferenceBase(empaque, empaqueTotalRow, empaqueCols);
-    applyReferenceHeader(empaque, 4, empaqueCols);
-
-    // Totales finales en negrita; el resto conserva fondo blanco.
-    for (let col = 1; col <= empaqueCols; col++) {
-      empaque.getCell(empaqueTotalRow, col).font = {
-        name: "Arial",
-        size: 10,
-        bold: true,
-        color: { argb: referenceStyle.dark }
-      };
-    }
-
-    const buffer = await wb.xlsx.writeBuffer();
-    const blob = new Blob([buffer], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    });
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-
-    const safeName = `${reference} - ${lot}`
-      .replace(/[\\/:*?"<>|]/g, "_");
-
-    link.href = url;
-    link.download = `${safeName}.xlsx`;
-    link.click();
-
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-
+    for(let c=0;c<3;c++) setStyle(lastRow-1,c,{fill:{fgColor:{rgb:"FFF2D2"}},font:{bold:true,color:{rgb:"18201E"}},alignment:{horizontal:"center",vertical:"center"},numFmt:c===2?'#,##0':'General'});
+    ws["!autofilter"] = {ref:`A4:C${lastRow-1}`};
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,"Inventario");
+    const date = new Date().toISOString().slice(0,10);
+    XLSX.writeFile(wb,`Inventario_Cajas_${date}.xlsx`);
   } catch (error) {
-    console.error("Error al exportar el Excel de Línea:", error);
-    alert("No se pudo generar el Excel. Revisa la consola para ver el error.");
+    console.error("Error al exportar inventario:",error);
+    alert("No se pudo generar el Excel del inventario. Inténtalo nuevamente.");
   } finally {
-    if (button) button.disabled = false;
+    button.disabled = false;
+    button.textContent = originalLabel;
   }
 }
 
-
+function renderInventoryReferenceManager() {
+  const box = $("inventoryReferenceManager");
+  if (!box) return;
+  const active = inventoryItems.filter(x => x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryReferenceCompare(a,b));
+  $("inventoryReferenceCount").textContent = `${active.length} referencias`;
+  box.innerHTML = INVENTORY_GROUPS.map(group => {
+    const rows = active.filter(x=>x.category===group);
+    if (!rows.length) return "";
+    return `<div class="inventory-manager-group"><strong>${inventoryEscape(group)}</strong>${rows.map(item=>`<div class="inventory-manager-row"><span>${inventoryEscape(item.reference)}</span><button type="button" class="inventory-remove-reference" data-remove-inventory="${inventoryEscape(item.id)}" aria-label="Retirar ${inventoryEscape(item.reference)}">Retirar</button></div>`).join("")}</div>`;
+  }).join("") || '<p class="inventory-empty">No hay referencias activas.</p>';
+  box.querySelectorAll("[data-remove-inventory]").forEach(button => button.addEventListener("click", () => removeInventoryReference(button.dataset.removeInventory)));
+}
+function refreshInventoryReferenceSelect() {
+  const select = $("inventoryReferenceSelect");
+  if (!select) return;
+  const current = select.value;
+  const active = inventoryItems.filter(x=>x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryReferenceCompare(a,b));
+  select.innerHTML = '<option value="">Selecciona una referencia</option>' + active.map(item=>`<option value="${inventoryEscape(item.id)}">${inventoryEscape(item.category)} · ${inventoryEscape(item.reference)}</option>`).join("");
+  if (active.some(x=>x.id===current)) select.value=current;
+  updateInventoryCalculation();
+}
+function selectedInventoryItem() { return inventoryItems.find(x=>x.id===$("inventoryReferenceSelect").value && x.active!==false); }
+function updateInventoryCalculation() {
+  const item = selectedInventoryItem();
+  const current = item ? Number(item.quantity||0) : null;
+  const deltaText = $("inventoryDelta").value.trim();
+  const delta = deltaText === "" ? null : Number(deltaText);
+  $("inventoryCurrentQuantity").textContent = current === null ? "—" : current.toLocaleString("es-CO");
+  const result = current !== null && delta !== null && Number.isFinite(delta) ? current + delta : null;
+  $("inventoryNewQuantity").textContent = result === null ? "—" : result.toLocaleString("es-CO");
+  const valid = !!item && delta !== null && Number.isInteger(delta) && delta !== 0 && result >= 0 && !inventoryBusy;
+  $("saveInventoryQuantity").disabled = !valid;
+  $("inventoryQuantityMessage").textContent = !item ? "Selecciona una referencia." :
+    deltaText === "" ? "Escribe una cantidad positiva para sumar o negativa para restar." :
+    !Number.isInteger(delta) || delta === 0 ? "La modificación debe ser un número entero distinto de cero." :
+    result < 0 ? "La cantidad final no puede ser negativa." : "Revisa el resultado y pulsa Actualizar inventario.";
+  $("inventoryQuantityMessage").classList.toggle("error", !!item && result !== null && result < 0);
+}
+function openInventoryModal(id) { $(id).hidden = false; }
+function closeInventoryModal(id) { $(id).hidden = true; }
+function renderInventoryMeta(data={}) {
+  $("inventoryLastUser").textContent = data.lastUser || "Sin movimientos registrados";
+  $("inventoryLastDate").textContent = inventoryDate(data.updatedAt);
+}
+async function seedInventoryIfEmpty() {
+  const refs = await getDocs(collection(db, INVENTORY_COLLECTION));
+  if (!refs.empty) return;
+  setInventoryStatus("Preparando referencias iniciales…");
+  const batch = writeBatch(db);
+  INVENTORY_SEED.forEach(item => {
+    batch.set(doc(db, INVENTORY_COLLECTION, item.id), {...item, active:true, quantity:0, createdAt:serverTimestamp(), updatedAt:serverTimestamp()});
+  });
+  await batch.commit();
+}
+function startInventory() {
+  if (inventoryUnsubscribe) inventoryUnsubscribe();
+  inventoryReady = false;
+  setInventoryStatus("Conectando inventario compartido…");
+  $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">Conectando con Firebase…</td></tr>';
+  seedInventoryIfEmpty().then(() => {
+    inventoryUnsubscribe = onSnapshot(collection(db, INVENTORY_COLLECTION), snapshot => {
+      inventoryItems = snapshot.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.active!==false);
+      inventoryReady = true;
+      renderInventoryTable();
+      setInventoryStatus("Sincronizado en tiempo real", "success");
+    }, error => {
+      console.error(error);
+      setInventoryStatus("No se pudo sincronizar. Revisa permisos de Firebase.", "error");
+      $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">No se pudo cargar el inventario. Verifica la conexión y los permisos de Firestore.</td></tr>';
+    });
+    onSnapshot(doc(db, INVENTORY_META_COLLECTION, INVENTORY_META_ID), snap => renderInventoryMeta(snap.exists()?snap.data():{}), error=>console.error(error));
+  }).catch(error => {
+    console.error(error);
+    setInventoryStatus("Error al inicializar. Revisa permisos de Firebase.", "error");
+    $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">Firebase no permitió inicializar el inventario. Es posible que deban ajustarse las reglas de Firestore.</td></tr>';
+  });
+}
+async function removeInventoryReference(id) {
+  const item = inventoryItems.find(x=>x.id===id);
+  if (!item) return;
+  if (!confirm(`¿Retirar "${item.reference}" del grupo ${item.category}? Su historial de movimientos se conservará.`)) return;
+  try {
+    await setDoc(doc(db, INVENTORY_COLLECTION, id), {active:false, updatedAt:serverTimestamp()}, {merge:true});
+    await addDoc(collection(db, INVENTORY_MOVEMENTS), {referenceId:id, reference:item.reference, category:item.category, type:"retirar_referencia", user:auth.currentUser?.email||"Usuario", createdAt:serverTimestamp()});
+    await setDoc(doc(db, INVENTORY_META_COLLECTION,INVENTORY_META_ID), {lastUser:auth.currentUser?.email||"Usuario", updatedAt:serverTimestamp()}, {merge:true});
+  } catch(error) {
+    console.error(error); alert("No se pudo retirar la referencia. Verifica los permisos de Firestore.");
+  }
+}
+$("openReferencesButton").addEventListener("click", () => { $("newInventoryCategory").innerHTML=INVENTORY_GROUPS.map(x=>`<option value="${inventoryEscape(x)}">${inventoryEscape(x)}</option>`).join(""); renderInventoryReferenceManager(); openInventoryModal("referencesModal"); });
+$("openQuantityButton").addEventListener("click", () => { $("inventoryQuantityForm").reset(); refreshInventoryReferenceSelect(); updateInventoryCalculation(); openInventoryModal("quantityModal"); });
+$("downloadInventoryExcelButton").addEventListener("click", downloadInventoryExcel);
+document.querySelectorAll("[data-close-inventory-modal]").forEach(button=>button.addEventListener("click",()=>closeInventoryModal(button.dataset.closeInventoryModal)));
+document.querySelectorAll(".inventory-modal-backdrop").forEach(backdrop=>backdrop.addEventListener("click",event=>{if(event.target===backdrop)closeInventoryModal(backdrop.id)}));
+$("addInventoryReferenceForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const category=$("newInventoryCategory").value;
+  const reference=$("newInventoryReference").value.trim().replace(/\s+/g," ");
+  if(!reference) return;
+  if(inventoryItems.some(x=>x.active!==false && x.category===category && x.reference.toLocaleLowerCase("es")===reference.toLocaleLowerCase("es"))) { alert("Esa referencia ya existe en el grupo seleccionado."); return; }
+  const id=inventoryId(category,reference);
+  try {
+    await setDoc(doc(db,INVENTORY_COLLECTION,id),{reference,category,quantity:0,sort:Date.now(),active:true,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),createdBy:auth.currentUser?.email||"Usuario"});
+    await addDoc(collection(db,INVENTORY_MOVEMENTS),{referenceId:id,reference,category,type:"agregar_referencia",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
+    await setDoc(doc(db,INVENTORY_META_COLLECTION,INVENTORY_META_ID),{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+    $("newInventoryReference").value="";
+  } catch(error) { console.error(error); alert("No se pudo agregar la referencia. Verifica los permisos de Firestore."); }
+});
+$("inventoryReferenceSelect").addEventListener("change",updateInventoryCalculation);
+$("inventoryDelta").addEventListener("input",updateInventoryCalculation);
+$("inventoryQuantityForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const item=selectedInventoryItem();
+  const delta=Number($("inventoryDelta").value);
+  if(!item || !Number.isInteger(delta) || delta===0) return;
+  inventoryBusy=true; updateInventoryCalculation();
+  const movementRef=doc(collection(db,INVENTORY_MOVEMENTS));
+  const ref=doc(db,INVENTORY_COLLECTION,item.id);
+  const meta=doc(db,INVENTORY_META_COLLECTION,INVENTORY_META_ID);
+  try {
+    await runTransaction(db,async transaction=>{
+      const snap=await transaction.get(ref);
+      if(!snap.exists() || snap.data().active===false) throw new Error("La referencia ya no está disponible.");
+      const previous=Number(snap.data().quantity||0);
+      const next=previous+delta;
+      if(next<0) throw new Error("La cantidad no puede quedar negativa. Actualiza la pantalla y vuelve a intentar.");
+      transaction.update(ref,{quantity:next,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.email||"Usuario"});
+      transaction.set(movementRef,{referenceId:item.id,reference:item.reference,category:item.category,previous,delta,result:next,type:delta>0?"entrada":"salida",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
+      transaction.set(meta,{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+    });
+    closeInventoryModal("quantityModal");
+    $("inventoryQuantityForm").reset();
+  } catch(error) {
+    console.error(error); alert(error.message||"No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");
+  } finally {
+    inventoryBusy=false; updateInventoryCalculation();
+  }
+});
+$("inventoryBack").addEventListener("click",showHome);

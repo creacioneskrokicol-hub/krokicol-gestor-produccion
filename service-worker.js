@@ -1,11 +1,20 @@
-const CACHE_NAME = "krokicol-pwa-v17";
+const CACHE_NAME = "krokicol-pwa-v43";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.webmanifest",
-  "./icons/icon.svg"
+  "./icons/icon.svg",
+  "./templates/FORMATOS%20BASE.xlsx",
+  "./templates/01_PROGRAMACI_N.xlsx",
+  "./templates/02_1-CAPELLADA.xlsx",
+  "./templates/03_2_CORREAS.xlsx",
+  "./templates/04_3_PLANTA.xlsx",
+  "./templates/05_4_PEGUE_1.xlsx",
+  "./templates/06_5_L_NEA.xlsx",
+  "./templates/07_6_EMPAQUE.xlsx",
+  "./templates/08_REGISTROS_OPERARIOS.xlsx"
 ];
 
 self.addEventListener("install", event => {

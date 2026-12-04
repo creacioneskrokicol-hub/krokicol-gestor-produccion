@@ -1,0 +1,28 @@
+KROKI - REGISTRO DE OPERARIOS
+
+Esta versión incorpora el módulo Registro de Operarios.
+
+Funcionamiento:
+- Cada programación guardada crea automáticamente su espacio de registro, identificado por referencia y lote.
+- Al abrir un lote se cargan las tallas y colores de la programación.
+- Cada fila captura fecha, turno, color, nombre del operario y cantidades inyectadas/malas por talla.
+- Las cantidades buenas se calculan automáticamente (inyectadas menos malas).
+- Se pueden acumular varios operarios, eliminar un registro individual o limpiar todos los registros del lote.
+- La descarga Excel utiliza la plantilla original REGISTROS OPERARIOS y organiza los registros en filas con totales.
+
+Almacenamiento:
+- Las programaciones siguen en localStorage: kroki_programaciones_v1.
+- Los registros de operarios se guardan por separado en localStorage: kroki_registros_operarios_v1.
+- Por ahora la información queda en el navegador y equipo donde se registra; todavía no se sincroniza entre equipos mediante Firebase.
+
+Importante sobre el Excel:
+- La plantilla original contiene cuatro bloques de talla. La pantalla acepta las tallas de la programación, pero la descarga de Excel se limita a cuatro tallas hasta ampliar la plantilla oficial.
+- Antes de publicar, probar en navegador con un lote real y revisar el archivo descargado.
+
+Se conserva el resto de categorías y la información de inventario.
+
+Corrección V8 de exportación:
+- El Excel aplica estilos explícitos: título, encabezados azules, bordes, filas diferenciadas por turno y total verde.
+- Los bloques de tallas se combinan correctamente en el encabezado.
+- La exportación amplía las columnas según todas las tallas de la programación.
+- La fila TOTAL suma cada columna de talla y el total general sin repetir fórmulas de otras tallas.

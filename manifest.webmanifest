@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "KROKICOL | Gestor de Producción",
-  "short_name": "KROKICOL",
-  "description": "Herramienta interna para registrar producción y exportar Excel.",
+  "name": "KROKICOL | Gestor interno V2",
+  "short_name": "KROKI V2",
+  "description": "Gestor interno de programación y procesos de KROKICOL.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

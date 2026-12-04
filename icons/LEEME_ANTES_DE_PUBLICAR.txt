@@ -27,3 +27,4 @@ conexión a internet. No se debe interpretar el modo offline como sincronizació
 local de registros.
 
 Este paquete no modifica por sí solo GitHub ni Firebase.
+\nV9: Los archivos individuales descargados desde Programación, Formatos en blanco y Registro de Operarios usan el nombre: Referencia - Lote - Formato.xlsx. Se conserva la corrección de orden alfanumérico de referencias del Inventario V5.\n

@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#123b36">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <title>KROKICOL | Gestor interno</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="auth-screen" id="authScreen">
+    <section class="auth-card">
+      <div class="brand-mark auth-mark">K</div>
+      <p class="eyebrow">KROKICOL · ACCESO INTERNO</p>
+      <h1>Iniciar sesión</h1>
+      <p class="muted">Ingresa con tu correo y contraseña autorizados.</p>
+      <form id="loginForm" class="auth-form">
+        <label>Correo electrónico<input id="loginEmail" type="email" autocomplete="username" required placeholder="nombre@empresa.com"></label>
+        <label>Contraseña<input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Tu contraseña"></label>
+        <button class="button primary" id="loginButton" type="submit">Ingresar</button>
+        <p id="loginMessage" class="auth-message" role="alert"></p>
+      </form>
+    </section>
+  </main>
+
+  <main class="home-screen" id="homeScreen" hidden>
+    <section class="home-intro">
+      <p class="eyebrow">GESTOR INTERNO</p>
+      <h1>Control de producción</h1>
+      <p class="muted">Selecciona la sección que deseas utilizar.</p>
+    </section>
+
+    <section class="module-grid" aria-label="Secciones del gestor">
+      <button class="module-card module-active" data-section="programacion" type="button">
+        <span class="module-icon">▦</span><strong>Programación</strong>
+        <small>Planificación y formatos por lote</small><span class="module-status">Disponible</span>
+      </button>
+      <button class="module-card" data-section="areas" type="button">
+        <span class="module-icon">▤</span><strong>Áreas de Producción</strong>
+        <small>Seguimiento de los procesos</small><span class="module-status">Disponible</span>
+      </button>
+      <button class="module-card" data-section="operarios" type="button">
+        <span class="module-icon">♙</span><strong>Registro de Operarios</strong>
+        <small>Producción por operario, color y talla en cada lote</small><span class="module-status">Disponible</span>
+      </button>
+      <button class="module-card" data-section="inventario" type="button">
+        <span class="module-icon">▥</span><strong>Inventario</strong>
+        <small>Control de existencias</small><span class="module-status">Disponible</span>
+      </button>
+    </section>
+
+    <section class="formats-section">
+      <button class="formats-card" data-section="formatos" type="button">
+        <span class="formats-icon">▧</span>
+        <span><strong>Formatos Guía App</strong><small>Biblioteca de formatos base</small></span>
+        <span class="module-status">Disponible</span>
+      </button>
+    </section>
+    <section class="formats-section">
+      <button class="formats-card" data-section="formatos-blanco" type="button">
+        <span class="formats-icon">▤</span>
+        <span><strong>Formatos para imprimir</strong><small>Visualiza y descarga formatos individuales por lote</small></span>
+        <span class="module-status">Disponible</span>
+      </button>
+    </section>
+    <div class="home-footer">
+      <p>KROKICOL · Herramienta interna de apoyo a producción</p>
+      <button class="back-home logout-home" id="logoutButton" type="button">Cerrar sesión</button>
+    </div>
+  </main>
+
+
+  
+<main class="program-screen" id="programacionView" hidden>
+<header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>PROGRAMACIÓN DE LOTES</small></div></div><button class="back-home" id="programBack" type="button">← Menú principal</button></header>
+<section class="program-container" id="programListView"><div class="program-heading"><div><p class="eyebrow">GESTIÓN DE LOTES</p><h1>PROGRAMACIÓN</h1><p class="muted">Consulta y administra las programaciones registradas.</p></div><button class="button primary" id="newProgramButton">＋ AÑADIR PROGRAMACIÓN</button></div><h2 class="list-title">Lotes registrados</h2><div class="lot-list" id="lotList"></div><p class="program-footnote">Primera etapa: los lotes se guardan en este navegador. La sincronización con Firebase se conectará posteriormente.</p></section>
+<section class="program-container editor-container" id="programEditorView" hidden><div class="editor-heading"><div><p class="eyebrow">PROGRAMACIÓN DEL LOTE</p><h1 id="editorTitle">Nueva programación</h1><p class="muted">Completa los datos que utilizarán las demás categorías.</p></div><button class="back-home dark-back" id="backToLots">← Volver a lotes</button></div>
+<div class="program-card"><div class="reference-lot-grid"><label>Referencia<input id="pReference" list="referenceSuggestions" placeholder="Ej. M15 PG" required></label><datalist id="referenceSuggestions"></datalist><label>Número de lote<input id="pLot" placeholder="Ej. 2611155" autocomplete="off" required></label></div><div class="general-grid"><label>Fecha de inicio<input id="pStartDate" type="date"></label><label>Fecha de finalización<input id="pEndDate" type="date"></label><label>Tallas<input id="pSizes" placeholder="Ej. 39, 40, 41, 42, 43, 44"></label><label>Fecha de programación<input id="pProgramDate" type="date"></label></div></div>
+<div class="program-card"><div class="table-scroll"><table class="program-table main-program-table"><thead><tr><th rowspan="2">COLOR</th><th rowspan="2">RFE</th><th colspan="2">MEZCLA</th><th rowspan="2">PROGRAMACIÓN</th><th rowspan="2">OBSERVACIONES</th></tr><tr><th class="mix-s"><input id="pMixSLabel" class="mix-label-input" type="text" value="S" aria-label="Nombre de mezcla S" maxlength="12"></th><th class="mix-l"><input id="pMixLLabel" class="mix-label-input" type="text" value="L" aria-label="Nombre de mezcla L" maxlength="12"></th></tr></thead><tbody id="mainColorRows"></tbody></table></div><div class="color-row-controls"><button class="button small-button secondary" id="addColorRow" type="button">＋ Agregar color</button><span class="muted">Puedes agregar o quitar colores según la referencia.</span></div></div>
+<div class="format-picker-area"><button class="button outline" id="openFormatPicker">＋ ELEGIR FORMATOS</button><div class="selected-format-chips" id="selectedFormatChips"></div></div>
+<div class="program-card format-program-card" id="capelladaProgramCard" hidden><h2>CAPELLADA</h2><div class="table-scroll"><table class="program-table small-program-table"><thead><tr><th>COLOR</th><th>PROGRAMACIÓN</th></tr></thead><tbody id="capelladaRows"></tbody></table></div></div>
+<div class="program-card format-program-card" id="correasProgramCard" hidden><h2>CORREAS</h2><div class="table-scroll"><table class="program-table small-program-table"><thead><tr><th>COLOR</th><th>PROGRAMACIÓN</th></tr></thead><tbody id="correasRows"></tbody></table></div></div>
+<div class="editor-actions"><button class="button secondary" id="saveProgramButton">Guardar programación</button><button class="button primary" id="finishProgramButton">Terminar lote y descargar todo</button></div><p class="program-footnote" id="editorMessage" role="status"></p></section></main>
+<div class="modal-backdrop" id="formatModal" hidden><section class="format-modal" role="dialog" aria-modal="true"><div class="modal-heading"><div><p class="eyebrow">FORMATOS DEL LOTE</p><h2>Elegir formatos</h2></div><button class="modal-close" id="closeFormatModal">×</button></div><p class="muted">Selecciona las áreas que se utilizarán en este lote.</p><div class="format-choice-grid" id="formatChoiceGrid"></div><div class="modal-actions"><button class="button secondary" id="cancelFormatSelection">Cancelar</button><button class="button primary" id="confirmFormatSelection">Confirmar selección</button></div></section></div>
+
+<main class="formats-screen" id="formatsView" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>BIBLIOTECA DE FORMATOS</small></div></div>
+      <button class="back-home" id="formatsBack" type="button">← Menú principal</button>
+    </header>
+    <section class="formats-container">
+      <div class="formats-heading">
+        <div><p class="eyebrow">BIBLIOTECA MAESTRA</p><h1>Formatos Guía App</h1>
+        <p class="muted">Plantillas oficiales para diligenciar y descargar desde cada categoría.</p></div>
+        <label class="button primary upload-button">＋ Agregar formato<input id="addFormatInput" type="file" accept=".xlsx,.xls" hidden></label>
+      </div>
+      <div class="library-note"><strong>Plantillas originales</strong><span>Los archivos descargados conservan el diseño del Excel base. Puedes agregar nuevas plantillas o retirar formatos de la biblioteca sin afectar los archivos originales ya descargados.</span></div>
+      <div class="format-toolbar"><span id="formatCount">9 formatos disponibles</span><a href="templates/FORMATOS%20BASE.xlsx" download>Descargar libro completo</a></div>
+      <div class="format-grid" id="formatGrid"></div>
+      <p class="library-footnote">Los formatos se almacenan en esta biblioteca del navegador. Para compartir los cambios entre equipos, más adelante conectaremos esta biblioteca a Firebase Storage.</p>
+    </section>
+  </main>
+
+  <main class="formats-screen" id="blankFormatsView" hidden>
+    <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>FORMATOS PARA PRODUCCIÓN</small></div></div><button class="back-home" id="blankFormatsBack" type="button">← Menú principal</button></header>
+    <section class="formats-container">
+      <div class="formats-heading"><div><p class="eyebrow">DOCUMENTOS POR LOTE</p><h1>Formatos para imprimir</h1><p class="muted">Busca un lote, revisa cómo quedará cada formato y descarga el documento del área.</p></div></div>
+      <div class="program-card blank-lot-search"><label for="blankLotSearch"><strong>Número de lote</strong><input id="blankLotSearch" type="search" placeholder="Escribe el número de lote"></label><p id="blankLotMessage" class="muted" role="status">Escribe el lote para consultar su programación.</p></div>
+      <div class="format-grid" id="blankFormatGrid"><p class="muted">Los formatos aparecerán cuando selecciones un lote.</p></div>
+      <p class="library-footnote">Selecciona “Ver formato” para revisar la hoja antes de descargarla. Los campos de producción permanecen vacíos para que cada área registre su trabajo.</p>
+    </section>
+    <div class="preview-modal-backdrop" id="blankPreviewModal" hidden>
+      <section class="preview-modal" role="dialog" aria-modal="true" aria-labelledby="blankPreviewTitle">
+        <div class="preview-modal-head">
+          <div><p class="eyebrow">VISTA PREVIA DEL DOCUMENTO</p><h2 id="blankPreviewTitle">Formato</h2><p class="muted" id="blankPreviewSubtitle"></p></div>
+          <button class="modal-close" id="closeBlankPreview" type="button" aria-label="Cerrar">×</button>
+        </div>
+        <div class="preview-sheet-wrap" id="blankPreviewContent"><p class="muted">Cargando vista previa…</p></div>
+        <div class="preview-modal-actions"><span class="muted">Esta es una vista previa. El archivo descargado conserva la plantilla Excel.</span><button class="button primary" id="downloadFromPreview" type="button">↓ Descargar Excel</button></div>
+      </section>
+    </div>
+  </main>
+
+  <main class="formats-screen" id="operariosView" hidden>
+  <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>REGISTRO DE OPERARIOS</small></div></div><button class="back-home" id="operariosBack" type="button">← Menú principal</button></header>
+  <section class="formats-container operarios-container">
+    <div class="formats-heading"><div><p class="eyebrow">CONTROL POR LOTE</p><h1>REGISTRO DE OPERARIOS</h1><p class="muted">Selecciona una referencia y lote para registrar la producción de cada operario.</p></div></div>
+    <div class="operarios-lot-list" id="operariosLotList"></div>
+    <section class="program-card operarios-detail" id="operariosDetail" hidden></section>
+  </section>
+</main>
+
+<main class="section-placeholder" id="sectionView" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>GESTOR INTERNO</small></div></div>
+      <button class="back-home" id="backHome" type="button">← Menú principal</button>
+    </header>
+    <section class="placeholder-panel">
+      <p class="eyebrow">GESTOR INTERNO</p>
+      <h1 id="sectionTitle">Programación</h1>
+      <p class="muted" id="sectionDescription">Sección preparada para desarrollar.</p>
+      <div class="placeholder-rule"></div>
+      <p class="placeholder-note">Esta sección está habilitada. Su formato y sus funciones se construirán en la siguiente etapa.</p>
+    </section>
+  </main>
+
+<main class="inventory-screen" id="inventoryView" hidden>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>INVENTARIO DE CAJAS</small></div></div>
+    <button class="back-home" id="inventoryBack" type="button">← Menú principal</button>
+  </header>
+  <section class="inventory-container">
+    <div class="inventory-heading">
+      <div><p class="eyebrow">CONTROL DE EXISTENCIAS</p><h1>INVENTARIO</h1><p class="muted">Consulta y actualiza las cajas disponibles por referencia.</p></div>
+      <div class="inventory-actions">
+        <button class="button secondary" id="openReferencesButton" type="button">＋ Modificar referencias</button>
+        <button class="button primary" id="openQuantityButton" type="button">＋ / − Modificar cantidad</button>
+        <button class="button secondary" id="downloadInventoryExcelButton" type="button">↓ Descargar Excel</button>
+      </div>
+    </div>
+    <div class="inventory-meta">
+      <div><span>Última actualización</span><strong id="inventoryLastUser">Sin movimientos registrados</strong></div>
+      <div><span>Fecha</span><strong id="inventoryLastDate">—</strong></div>
+      <div class="inventory-sync" id="inventorySyncStatus"><span class="sync-dot"></span> Conectando inventario compartido…</div>
+    </div>
+    <section class="inventory-table-card">
+      <div class="inventory-table-title"><p class="eyebrow">EXISTENCIAS</p><h2>INVENTARIO CAJAS</h2></div>
+      <div class="inventory-table-scroll">
+        <table class="inventory-table">
+          <thead><tr><th>N.º</th><th>REFERENCIA</th><th>CANTIDAD</th></tr></thead>
+          <tbody id="inventoryTableBody"><tr><td colspan="3" class="inventory-empty">Cargando referencias…</td></tr></tbody>
+          <tfoot><tr><th colspan="2">TOTAL DE CAJAS</th><th id="inventoryGrandTotal">0</th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+    <p class="inventory-footnote">Los cambios se comparten en tiempo real entre los usuarios autorizados. Este inventario funciona de manera independiente de las demás categorías.</p>
+  </section>
+</main>
+
+<div class="inventory-modal-backdrop" id="referencesModal" hidden>
+  <section class="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="referencesModalTitle">
+    <div class="inventory-modal-heading"><div><p class="eyebrow">ADMINISTRAR LISTA</p><h2 id="referencesModalTitle">Modificar referencias</h2></div><button class="modal-close" data-close-inventory-modal="referencesModal" type="button" aria-label="Cerrar">×</button></div>
+    <form id="addInventoryReferenceForm" class="inventory-form">
+      <label>Grupo<select id="newInventoryCategory" required></select></label>
+      <label>Nueva referencia<input id="newInventoryReference" maxlength="80" placeholder="Escribe la referencia" required></label>
+      <button class="button primary" type="submit">Agregar referencia</button>
+    </form>
+    <div class="inventory-existing-heading"><strong>Referencias registradas</strong><span id="inventoryReferenceCount"></span></div>
+    <div id="inventoryReferenceManager" class="inventory-reference-manager"></div>
+    <p class="inventory-modal-note">Al retirar una referencia, su historial de movimientos se conserva, pero deja de aparecer en la tabla principal.</p>
+  </section>
+</div>
+
+<div class="inventory-modal-backdrop" id="quantityModal" hidden>
+  <section class="inventory-modal quantity-modal" role="dialog" aria-modal="true" aria-labelledby="quantityModalTitle">
+    <div class="inventory-modal-heading"><div><p class="eyebrow">ACTUALIZAR EXISTENCIAS</p><h2 id="quantityModalTitle">Modificar cantidad</h2></div><button class="modal-close" data-close-inventory-modal="quantityModal" type="button" aria-label="Cerrar">×</button></div>
+    <form id="inventoryQuantityForm" class="inventory-form">
+      <label>Elige una referencia<select id="inventoryReferenceSelect" required><option value="">Selecciona una referencia</option></select></label>
+      <div class="inventory-calculation">
+        <div><span>Actual</span><strong id="inventoryCurrentQuantity">—</strong></div>
+        <div><span>Modificación (+ / −)</span><input id="inventoryDelta" type="number" step="1" placeholder="Ej. -10" required></div>
+        <div><span>Resultado</span><strong id="inventoryNewQuantity">—</strong></div>
+      </div>
+      <p class="inventory-validation" id="inventoryQuantityMessage">Escribe una cantidad positiva para sumar o negativa para restar.</p>
+      <button class="button primary" id="saveInventoryQuantity" type="submit" disabled>Actualizar inventario</button>
+    </form>
+  </section>
+</div>
+
+  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+  <script type="module" src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js", { updateViaCache: "none" })
+        .then(registration => registration.update()).catch(console.error));
+    }
+  </script>
+</body>
+</html>

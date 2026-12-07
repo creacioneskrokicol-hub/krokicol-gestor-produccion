@@ -48,7 +48,12 @@ $("loginForm").addEventListener("submit", async event => {
   button.disabled = true;
   button.textContent = "Ingresando…";
   try {
-    await signInWithEmailAndPassword(auth, $("loginEmail").value.trim(), $("loginPassword").value);
+    const loginValue = $("loginEmail").value.trim();
+    // Alias visible para el usuario restringido; Firebase sigue autenticando con correo/contraseña.
+    const authEmail = loginValue.toLowerCase() === "inventarios.kroki"
+      ? "inventarios.kroki@gmail.com"
+      : loginValue;
+    await signInWithEmailAndPassword(auth, authEmail, $("loginPassword").value);
   } catch (error) {
     const messages = {
       "auth/invalid-credential": "El correo o la contraseña no son correctos.",
@@ -968,7 +973,7 @@ function renderPlantaEditor(program,host){
     <div class="capellada-meta-grid"><label>Fecha de inicio<input type="date" id="planta-start-date-${esc(program.id)}" value="${esc(state.startDate)}"></label><label>Turno<input type="text" id="planta-start-shift-${esc(program.id)}" placeholder="Ej. Mañana" value="${esc(state.startShift)}"></label><label>Fecha de finalización<input type="date" id="planta-end-date-${esc(program.id)}" value="${esc(state.endDate)}"></label><label>Turno<input type="text" id="planta-end-shift-${esc(program.id)}" placeholder="Ej. Tarde" value="${esc(state.endShift)}"></label></div>
     <div class="capellada-table-title"><div><strong>Registro de Planta por color y estación</strong><span>Las seis estaciones son fijas. Selecciona una talla en cada espacio; la programación del color se repetirá en todas las tallas.</span></div></div>
     <div class="table-scroll planta-table-scroll"><table class="capellada-entry-table planta-entry-table"><thead><tr><th rowspan="2">COLOR</th>${stationHeaders}<th rowspan="2">TOTAL</th></tr><tr>${sizeHeaders}</tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="1">TOTAL POR TALLAS</th>${Array.from({length:12},(_,j)=>`<td data-planta-size-total="${j}">0</td>`).join("")}<td data-planta-grand-total>0</td></tr></tfoot></table></div>
-    <div class="capellada-actions"><button class="button primary" type="button" id="savePlanta-${esc(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="previewPlanta-${esc(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="downloadPlanta-${esc(program.id)}">↓ Descargar Planta (.xlsx)</button></div>
+    <div class="capellada-actions"><button class="button primary" type="button" id="savePlanta-${esc(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="previewPlanta-${esc(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="downloadPlanta-${esc(program.id)}">↓ Descargar Planta (.xlsx)</button><button class="button secondary" type="button" id="downloadPlantaSizes-${esc(program.id)}">↓ Descargar resumen por tallas (.xlsx)</button></div>
     <div class="capellada-preview" id="plantaPreview-${esc(program.id)}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa del registro actual</span></div><div class="preview-sheet-wrap" id="plantaPreviewContent-${esc(program.id)}"></div></div>
   </div>`;
   const collect=()=>({startDate:$(`planta-start-date-${program.id}`).value,startShift:$(`planta-start-shift-${program.id}`).value.trim(),endDate:$(`planta-end-date-${program.id}`).value,endShift:$(`planta-end-shift-${program.id}`).value.trim(),sizeSelections:[...host.querySelectorAll("select[data-planta-size]")].map(x=>x.value),totals:colors.map((_,i)=>Array.from({length:12},(_,j)=>host.querySelector(`[data-planta-color="${i}"][data-planta-size="${j}"]`)?.value??"")),savedAt:new Date().toISOString()});
@@ -983,6 +988,7 @@ function renderPlantaEditor(program,host){
   $(`savePlanta-${program.id}`).addEventListener("click",()=>{save();alert("Registro de Planta guardado para este lote.")});
   previewButton.addEventListener("click",async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent="Ver Excel";return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent="Ocultar Excel"}catch(err){console.error(err);alert("No se pudo generar el visor de Planta.")}});
   $(`downloadPlanta-${program.id}`).addEventListener("click",async()=>{const value=save();try{const wb=await buildPlantaWorkbook(program,value);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,"Planta"),{cellStyles:true})}catch(err){console.error(err);alert("No se pudo descargar el formato Planta. Revisa que la plantilla esté disponible.")}});
+  $(`downloadPlantaSizes-${program.id}`).addEventListener("click",()=>{const value=save();try{const wb=buildPlantaSizesWorkbook(program,value);if(!wb) return;XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,"Planta_por_tallas"),{cellStyles:true})}catch(err){console.error(err);alert("No se pudo descargar el resumen de Planta por tallas.")}});
 }
 function renderPlantaPreview(program,data){
   const esc=escapeHtml,colors=(program.colors||[]).slice(0,5),sizes=data.sizeSelections||Array(12).fill("");
@@ -1020,6 +1026,64 @@ async function buildPlantaWorkbook(program,data){
   ws["!rows"]=[{hpt:30},{hpt:26},{hpt:25},{hpt:23},...Array(10).fill({hpt:23}),{hpt:25}];
   return wb;
 }
+
+// Exportación adicional de PLANTA: consolida las estaciones que comparten talla.
+// No modifica el registro original ni la exportación tradicional por estaciones.
+function buildPlantaSizesWorkbook(program,data){
+  if(!window.XLSX)throw Error("No está disponible la herramienta Excel");
+  const colors=(program.colors||[]).slice(0,5);
+  const selections=(data.sizeSelections||[]).filter(v=>v!==""&&v!==null&&v!==undefined).map(String);
+  const sizes=[...new Set(selections)].sort((a,b)=>{
+    const n=v=>{const m=String(v).match(/^(\d+)(?:\/(\d+))?$/);return m?Number(m[1])+(m[2]?Number(m[2])/10:0):Number.POSITIVE_INFINITY};
+    return n(a)-n(b)||a.localeCompare(b,"es",{numeric:true});
+  });
+  if(!sizes.length){alert("Selecciona al menos una talla en PLANTA para generar el resumen.");return null}
+  const values=colors.map((_,i)=>sizes.map(size=>{
+    let sum=0;
+    (data.sizeSelections||[]).forEach((selected,j)=>{if(String(selected)===size)sum+=Number(data.totals?.[i]?.[j])||0});
+    return sum;
+  }));
+  const lastCol=sizes.length+1, totalCol=lastCol+1;
+  const aoa=[];
+  aoa[0]=[`PLANTA POR TALLAS - ${program.reference||""} - LOTE ${program.lot||""}`];
+  aoa[1]=[`FECHA DE INICIO: ${data.startDate||""}`,`TURNO: ${data.startShift||""}`,`FECHA DE FINALIZACIÓN: ${data.endDate||""}`,`TURNO: ${data.endShift||""}`];
+  aoa[2]=[];
+  aoa[3]=["COLOR",...sizes,"TOTAL"];
+  colors.forEach((color,i)=>{
+    const row=4+i*2;
+    aoa[row]=["PROGRAMACIÓN",...sizes.map(()=>color.programming??""),"N/A"];
+    aoa[row+1]=[color.name||`COLOR ${i+1}`,...values[i],values[i].reduce((a,b)=>a+b,0)];
+  });
+  const totals=sizes.map((_,j)=>values.reduce((sum,row)=>sum+(Number(row[j])||0),0));
+  const footerRow=4+colors.length*2;
+  aoa[footerRow]=["TOTAL POR TALLAS",...totals,totals.reduce((a,b)=>a+b,0)];
+  const ws=XLSX.utils.aoa_to_sheet(aoa);
+  const thin={style:"thin",color:{rgb:"B7C9C1"}},medium={style:"medium",color:{rgb:"52756B"}};
+  const fill=rgb=>({patternType:"solid",fgColor:{rgb}});
+  const base={font:{name:"Arial",sz:10,color:{rgb:"1F2933"}},alignment:{horizontal:"center",vertical:"center",wrapText:true},border:{top:thin,bottom:thin,left:thin,right:thin}};
+  const set=(r,c,extra={})=>{const addr=XLSX.utils.encode_cell({r:r-1,c:c-1}),old=ws[addr]||{t:"s",v:""};ws[addr]={...old,s:{...base,...extra,border:extra.border||base.border}}};
+  const range=(r1,c1,r2,c2,extra={})=>{for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)set(r,c,extra)};
+  range(1,1,footerRow+1,totalCol,{});
+  range(1,1,1,totalCol,{fill:fill("E2F0EB"),font:{name:"Arial",sz:15,bold:true,color:{rgb:"145C50"}},border:{top:medium,bottom:medium,left:medium,right:medium}});
+  range(2,1,2,totalCol,{font:{name:"Arial",sz:10,bold:true,color:{rgb:"40534D"}},alignment:{horizontal:"left",vertical:"center",wrapText:true}});
+  range(4,1,4,totalCol,{fill:fill("D9EAD3"),font:{name:"Arial",sz:10,bold:true,color:{rgb:"20352F"}},border:{top:medium,bottom:medium,left:thin,right:thin}});
+  for(let i=0;i<colors.length;i++){
+    const pr=5+i*2,ar=pr+1,shade=i%2?"FCE5CD":"FFF2CC";
+    range(pr,1,pr,totalCol,{fill:fill(shade),font:{name:"Arial",sz:9,bold:true,color:{rgb:"0563C1"}}});
+    range(ar,1,ar,totalCol,{fill:fill("FFFFFF")});
+    set(pr,1,{font:{name:"Arial",sz:9,bold:true,color:{rgb:"263B35"}}});
+    set(ar,1,{font:{name:"Arial",sz:10,bold:true,color:{rgb:"263B35"}}});
+    set(pr,totalCol,{fill:fill("EAF2E7"),font:{name:"Arial",sz:10,bold:true,color:{rgb:"0563C1"}}});
+    set(ar,totalCol,{fill:fill("EAF2E7"),font:{name:"Arial",sz:10,bold:true}});
+  }
+  range(footerRow+1,1,footerRow+1,totalCol,{fill:fill("D9EAD3"),font:{name:"Arial",sz:10,bold:true},border:{top:medium,bottom:medium,left:thin,right:thin}});
+  ws["!merges"]=[{s:{r:0,c:0},e:{r:0,c:totalCol-1}}];
+  ws["!cols"]=[{wch:23},...sizes.map(()=>({wch:12})),{wch:14}];
+  ws["!rows"]=[{hpt:30},{hpt:26},{hpt:8},{hpt:26},...Array(colors.length*2).fill({hpt:24}),{hpt:26}];
+  ws["!ref"]=`A1:${XLSX.utils.encode_col(totalCol-1)}${footerRow+1}`;
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"PLANTA POR TALLAS");return wb;
+}
+
 function applyPlantaStyles(ws,colorCount=5){
   const thin={style:"thin",color:{rgb:"1B1B1B"}},medium={style:"medium",color:{rgb:"1B1B1B"}};
   const fill=rgb=>({patternType:"solid",fgColor:{rgb}});
@@ -1068,54 +1132,57 @@ function applyPegueLineaStyles(ws){
   ws["!rows"]=[{hpt:32},{hpt:27},{hpt:27},{hpt:8},...Array(20).fill({hpt:24} )];
 }
 
-// PEGUE Y LINEA: reciben automáticamente las cantidades de Planta; averiados independientes por formato.
+// PEGUE Y LINEA: tallas y colores de la programación; inyectadas y averiados manuales e independientes.
 const PEGUE_LINEA_KEYS={pegue:"kroki_produccion_pegue_v1",linea:"kroki_produccion_linea_v1"};
 function getPegueLineaData(format){try{return JSON.parse(localStorage.getItem(PEGUE_LINEA_KEYS[format])||"{}")}catch{return {}}}
 function savePegueLineaData(format,data){localStorage.setItem(PEGUE_LINEA_KEYS[format],JSON.stringify(data))}
 function pegueLineaSource(program){
-  const plant=getPlantaData()[program.id]||{},names=(program.colors||[]).slice(0,5);
-  const plantSizes=(plant.sizeSelections||[]).map(String).filter(Boolean);
-  const unique=[...new Set(plantSizes.length?plantSizes:programSizes(program).map(String))];
+  const names=(program.colors||[]).slice(0,5);
+  const unique=[...new Set(programSizes(program).map(String).filter(Boolean))];
   unique.sort((a,b)=>{const na=parseFloat(a),nb=parseFloat(b);return Number.isFinite(na)&&Number.isFinite(nb)?na-nb:a.localeCompare(b,"es",{numeric:true})});
-  const sizes=unique.slice(0,6);
-  const injected=names.map((_,i)=>sizes.map(size=>(plant.sizeSelections||[]).reduce((sum,selected,j)=>sum+(String(selected)===size?(Number(plant.totals?.[i]?.[j])||0):0),0)));
-  return {sizes,names,injected,plantSaved:!!plant.savedAt};
+  return {sizes:unique.slice(0,6),names};
 }
 function pegueLineaDefaults(program,format){
   const saved=getPegueLineaData(format)[program.id]||{},source=pegueLineaSource(program);
-  const defects=source.names.map((_,i)=>source.sizes.map((_,j)=>saved.defects?.[i]?.[j]??""));
-  return {startDate:saved.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??"",endShift:saved.endShift??"",defects,savedAt:saved.savedAt||null};
+  const matrix=key=>source.names.map((_,i)=>source.sizes.map((_,j)=>saved[key]?.[i]?.[j]??""));
+  return {startDate:saved.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??"",endShift:saved.endShift??"",injected:matrix("injected"),defects:matrix("defects"),savedAt:saved.savedAt||null};
 }
 function renderPegueLineaEditor(program,host,format){
   const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),state=pegueLineaDefaults(program,format),esc=escapeHtml;
   const colorRows=source.names.map((c,i)=>{
-    const inj=source.injected[i]||[],def=state.defects[i]||[];
-    const buenos=source.sizes.map((_,j)=>Math.max(0,(Number(inj[j])||0)-(Number(def[j])||0)));
+    const inj=state.injected[i]||[],def=state.defects[i]||[];
     const sum=row=>row.reduce((a,b)=>a+(Number(b)||0),0);
     return `<tr class="pl-row pl-program-row"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td class="pl-program">${esc(c.programming??"")}</td>`).join("")}<td class="pl-na">N/A</td></tr>
-    <tr class="pl-injected-row"><th>Inyectadas</th>${inj.map(v=>`<td>${v.toLocaleString("es-CO")}</td>`).join("")}<td>${sum(inj).toLocaleString("es-CO")}</td></tr>
+    <tr class="pl-injected-row"><th>Inyectadas</th>${source.sizes.map((_,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-injected="${i}" data-pl-size="${j}" value="${esc(inj[j]??"")}"></td>`).join("")}<td data-pl-injected-total="${i}">${sum(inj).toLocaleString("es-CO")}</td></tr>
     <tr class="pl-defect-row"><th>Averiados</th>${source.sizes.map((_,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-defect="${i}" data-pl-size="${j}" value="${esc(def[j]??"")}"></td>`).join("")}<td data-pl-defect-total="${i}">${sum(def).toLocaleString("es-CO")}</td></tr>
-    <tr class="pl-good-row"><th>BUENOS</th>${buenos.map((v,j)=>`<td data-pl-good="${i}-${j}">${v.toLocaleString("es-CO")}</td>`).join("")}<td data-pl-good-total="${i}">${sum(buenos).toLocaleString("es-CO")}</td></tr>`;
+    <tr class="pl-good-row"><th>BUENOS</th>${source.sizes.map((_,j)=>`<td data-pl-good="${i}-${j}">0</td>`).join("")}<td data-pl-good-total="${i}">0</td></tr>`;
   }).join("");
   host.innerHTML=`<div class="capellada-editor pl-editor">
     <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>${title}</h3><p class="muted">${esc(program.reference)} · Lote ${esc(program.lot)}</p></div><span class="capellada-save-state" id="${format}SaveState-${esc(program.id)}">${state.savedAt?"Guardado":"Sin guardar"}</span></div>
-    ${!source.plantSaved?'<p class="capellada-warning">Primero guarda el registro de Planta para cargar las cantidades inyectadas.</p>':""}
     ${source.names.length>5||source.sizes.length>6?'<p class="capellada-warning">La plantilla admite hasta 5 colores y 6 tallas; se mostrarán los primeros espacios disponibles.</p>':""}
     <div class="capellada-meta-grid"><label>Fecha de inicio<input type="date" id="${format}-start-date-${esc(program.id)}" value="${esc(state.startDate)}"></label><label>Turno<input type="text" id="${format}-start-shift-${esc(program.id)}" value="${esc(state.startShift)}" placeholder="Ej. Mañana"></label><label>Fecha de finalización<input type="date" id="${format}-end-date-${esc(program.id)}" value="${esc(state.endDate)}"></label><label>Turno<input type="text" id="${format}-end-shift-${esc(program.id)}" value="${esc(state.endShift)}" placeholder="Ej. Tarde"></label></div>
-    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>Las tallas e inyectadas se recuperan de Planta. Registra manualmente los averiados; los buenos y totales se calculan automáticamente.</span></div></div>
+    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>Las tallas, colores y programación vienen de la referencia. Registra manualmente las inyectadas y los averiados; los buenos y totales se calculan automáticamente.</span></div></div>
     <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table pl-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${source.sizes.map(s=>`<th>${esc(s)}</th>`).join("")}<th>TOTAL</th></tr></thead><tbody>${colorRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${source.sizes.map((_,j)=>`<td data-pl-size-total="${j}">0</td>`).join("")}<td data-pl-grand-total>0</td></tr></tfoot></table></div>
     <div class="capellada-actions"><button class="button primary" type="button" id="save-${format}-${esc(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="preview-${format}-${esc(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="download-${format}-${esc(program.id)}">↓ Descargar ${title} (.xlsx)</button></div>
     <div class="capellada-preview" id="previewPane-${format}-${esc(program.id)}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa del registro actual</span></div><div class="preview-sheet-wrap" id="previewContent-${format}-${esc(program.id)}"></div></div>
   </div>`;
-  const collect=()=>({startDate:$(`${format}-start-date-${program.id}`).value,startShift:$(`${format}-start-shift-${program.id}`).value.trim(),endDate:$(`${format}-end-date-${program.id}`).value,endShift:$(`${format}-end-shift-${program.id}`).value.trim(),defects:source.names.map((_,i)=>source.sizes.map((_,j)=>host.querySelector(`[data-pl-defect="${i}"][data-pl-size="${j}"]`)?.value??"")),savedAt:new Date().toISOString()});
+  const readMatrix=key=>source.names.map((_,i)=>source.sizes.map((_,j)=>host.querySelector(`[data-pl-${key}="${i}"][data-pl-size="${j}"]`)?.value??""));
+  const collect=()=>({startDate:$(`${format}-start-date-${program.id}`).value,startShift:$(`${format}-start-shift-${program.id}`).value.trim(),endDate:$(`${format}-end-date-${program.id}`).value,endShift:$(`${format}-end-shift-${program.id}`).value.trim(),injected:readMatrix("injected"),defects:readMatrix("defect"),savedAt:new Date().toISOString()});
   const update=()=>{
-    const defs=source.names.map((_,i)=>source.sizes.map((_,j)=>Number(host.querySelector(`[data-pl-defect="${i}"][data-pl-size="${j}"]`)?.value)||0));
-    const injected=source.injected,goods=injected.map((row,i)=>row.map((v,j)=>Math.max(0,(Number(v)||0)-defs[i][j])));
-    source.names.forEach((_,i)=>{const d=defs[i],g=goods[i];host.querySelector(`[data-pl-defect-total="${i}"]`).textContent=d.reduce((a,b)=>a+b,0).toLocaleString("es-CO");host.querySelector(`[data-pl-good-total="${i}"]`).textContent=g.reduce((a,b)=>a+b,0).toLocaleString("es-CO");g.forEach((v,j)=>host.querySelector(`[data-pl-good="${i}-${j}"]`).textContent=v.toLocaleString("es-CO"))});
+    const injected=readMatrix("injected").map(row=>row.map(v=>Number(v)||0));
+    const defects=readMatrix("defect").map(row=>row.map(v=>Number(v)||0));
+    const goods=injected.map((row,i)=>row.map((v,j)=>Math.max(0,v-defects[i][j])));
+    source.names.forEach((_,i)=>{
+      const total=row=>row.reduce((a,b)=>a+b,0);
+      host.querySelector(`[data-pl-injected-total="${i}"]`).textContent=total(injected[i]).toLocaleString("es-CO");
+      host.querySelector(`[data-pl-defect-total="${i}"]`).textContent=total(defects[i]).toLocaleString("es-CO");
+      host.querySelector(`[data-pl-good-total="${i}"]`).textContent=total(goods[i]).toLocaleString("es-CO");
+      goods[i].forEach((v,j)=>host.querySelector(`[data-pl-good="${i}-${j}"]`).textContent=v.toLocaleString("es-CO"));
+    });
     source.sizes.forEach((_,j)=>host.querySelector(`[data-pl-size-total="${j}"]`).textContent=goods.reduce((a,row)=>a+(row[j]||0),0).toLocaleString("es-CO"));
     host.querySelector("[data-pl-grand-total]").textContent=goods.flat().reduce((a,b)=>a+b,0).toLocaleString("es-CO");
   };
-  host.querySelectorAll("[data-pl-defect]").forEach(el=>el.addEventListener("input",()=>{update();const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Sin guardar"}));update();
+  host.querySelectorAll("[data-pl-injected],[data-pl-defect]").forEach(el=>el.addEventListener("input",()=>{update();const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Sin guardar"}));update();
   const save=()=>{const all=getPegueLineaData(format),v=collect();all[program.id]=v;savePegueLineaData(format,all);const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Guardado automáticamente";return v};
   bindProductionAutosave(host,save,`${format}SaveState-${program.id}`);
   const pane=$(`previewPane-${format}-${program.id}`),pb=$(`preview-${format}-${program.id}`);
@@ -1124,30 +1191,29 @@ function renderPegueLineaEditor(program,host,format){
   $(`download-${format}-${program.id}`).addEventListener("click",async()=>{const v=save();try{const wb=await buildPegueLineaWorkbook(program,v,format);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert(`No se pudo descargar el formato ${title}.`)}});
 }
 function renderPegueLineaPreview(program,data,format){
-  const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),esc=escapeHtml,defs=data.defects||[];
-  const rows=source.names.map((c,i)=>{const inj=source.injected[i]||[],bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,(Number(v)||0)-bad[j])),sum=a=>a.reduce((x,y)=>x+(Number(y)||0),0);return `<tr class="pl-preview-program"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td>${esc(c.programming??"")}</td>`).join("")}<td class="na">N/A</td></tr><tr><th>Inyectadas</th>${inj.map(v=>`<td>${v}</td>`).join("")}<td>${sum(inj)}</td></tr><tr><th>Averiados</th>${bad.map(v=>`<td>${v||""}</td>`).join("")}<td>${sum(bad)}</td></tr><tr><th>BUENOS</th>${good.map(v=>`<td>${v}</td>`).join("")}<td class="sum">${sum(good)}</td></tr>`}).join("");
-  const bySize=source.sizes.map((_,j)=>source.names.reduce((s,_,i)=>s+Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0));
+  const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),esc=escapeHtml,defs=data.defects||[],injected=data.injected||[];
+  const rows=source.names.map((c,i)=>{const inj=source.sizes.map((_,j)=>Number(injected[i]?.[j])||0),bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,v-bad[j])),sum=a=>a.reduce((x,y)=>x+(Number(y)||0),0);return `<tr class="pl-preview-program"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td>${esc(c.programming??"")}</td>`).join("")}<td class="na">N/A</td></tr><tr><th>Inyectadas</th>${inj.map(v=>`<td>${v}</td>`).join("")}<td>${sum(inj)}</td></tr><tr><th>Averiados</th>${bad.map(v=>`<td>${v||""}</td>`).join("")}<td>${sum(bad)}</td></tr><tr><th>BUENOS</th>${good.map(v=>`<td>${v}</td>`).join("")}<td class="sum">${sum(good)}</td></tr>`}).join("");
+  const bySize=source.sizes.map((_,j)=>source.names.reduce((s,_,i)=>s+Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0));
   return `<div class="cap-prev-sheet pl-preview-sheet"><h3>${title} - ${esc(program.reference)} - ${esc(program.lot)}</h3><div class="cap-prev-meta"><span>FECHA DE INICIO: ${esc(data.startDate||"")}</span><span>TURNO: ${esc(data.startShift||"")}</span><span>FECHA DE FINALIZACIÓN: ${esc(data.endDate||"")}</span><span>TURNO: ${esc(data.endShift||"")}</span></div><table><thead><tr><th>COLOR</th><th>CONCEPTO</th>${source.sizes.map(s=>`<th>${esc(s)}</th>`).join("")}<th>TOTAL</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${bySize.map(v=>`<td>${v}</td>`).join("")}<td>${bySize.reduce((a,b)=>a+b,0)}</td></tr></tfoot></table></div>`;
 }
 async function buildPegueLineaWorkbook(program,data,format){
   const title=format==="pegue"?"PEGUE":"LÍNEA",path=format==="pegue"?"templates/05_4_PEGUE_1.xlsx":"templates/06_5_L_NEA.xlsx";
   const response=await fetch(path);if(!response.ok)throw Error("No se encontró la plantilla");
   const wb=XLSX.read(await response.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]],put=(cell,value)=>setCell(ws,cell,value),clear=cell=>put(cell,"");
-  const source=pegueLineaSource(program),defs=data.defects||[],cols=["C","E","G","I","K","M"];
+  const source=pegueLineaSource(program),defs=data.defects||[],injected=data.injected||[],cols=["C","E","G","I","K","M"];
   put("A1",`${title} - ${program.reference} - ${program.lot}`);put("A2",`FECHA DE INICIO: ${data.startDate||""}`);put("D2",`TURNO: ${data.startShift||""}`);put("G2",`FECHA DE FINALIZACIÓN: ${data.endDate||""}`);put("J2",`TURNO: ${data.endShift||""}`);
   for(let j=0;j<6;j++)put(`${cols[j]}3`,source.sizes[j]||`TALLA ${j+1}`);
   for(let i=0;i<5;i++){
-    const r=5+i*4,c=source.names[i],inj=source.injected[i]||[],bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,(Number(v)||0)-bad[j]));
+    const r=5+i*4,c=source.names[i],inj=source.sizes.map((_,j)=>Number(injected[i]?.[j])||0),bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,v-bad[j]));
     if(c){put(`A${r}`,c.name||`COLOR ${i+1}`);put(`B${r}`,"PROGRAMACIÓN");put(`O${r}`,"N/A");put(`B${r+1}`,"Inyectadas");put(`B${r+2}`,"Averiados");put(`B${r+3}`,"BUENOS");
-      for(let j=0;j<6;j++){const col=cols[j];[inj[j],bad[j],good[j]].forEach((v,k)=>{if(j<source.sizes.length)put(`${col}${r+1+k}`,Number(v)||0);else clear(`${col}${r+1+k}`)});if(j<source.sizes.length)put(`${col}${r}`,Number(c.programming)||0);else clear(`${col}${r}`)}
-      put(`O${r+1}`,inj.reduce((a,b)=>a+(Number(b)||0),0));put(`O${r+2}`,bad.reduce((a,b)=>a+b,0));put(`O${r+3}`,good.reduce((a,b)=>a+b,0));
+      for(let j=0;j<6;j++){const col=cols[j];[inj[j],bad[j],good[j]].forEach((v,k)=>{if(j<source.sizes.length)put(`${col}${r+1+k}`,v);else clear(`${col}${r+1+k}`)});if(j<source.sizes.length)put(`${col}${r}`,Number(c.programming)||0);else clear(`${col}${r}`)}
+      put(`O${r+1}`,inj.reduce((a,b)=>a+b,0));put(`O${r+2}`,bad.reduce((a,b)=>a+b,0));put(`O${r+3}`,good.reduce((a,b)=>a+b,0));
     }else{for(let rr=r;rr<r+4;rr++)for(const col of ["A","B",...cols,"O"])clear(`${col}${rr}`)}
   }
-  for(let j=0;j<6;j++){const col=cols[j];put(`${col}25`,source.names.reduce((sum,_,i)=>sum+Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0))}
-  put("O25",source.names.reduce((sum,_,i)=>sum+source.sizes.reduce((s,_,j)=>s+Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0),0));
+  for(let j=0;j<6;j++){const col=cols[j];put(`${col}25`,source.names.reduce((sum,_,i)=>sum+Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0))}
+  put("O25",source.names.reduce((sum,_,i)=>sum+source.sizes.reduce((s,_,j)=>s+Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0),0));
   applyPegueLineaStyles(ws);ws["!ref"]="A1:P25";ws["!printArea"]="A1:P25";return wb;
 }
-
 
 // Descarga conjunta: reúne en un único libro Excel todos los formatos seleccionados del lote.
 async function downloadAllProductionFormats(program,button){
@@ -1203,8 +1269,8 @@ async function downloadAllProductionFormats(program,button){
 
 // EMPAQUE: recibe exclusivamente los BUENOS del formato de Pegue o Línea seleccionado.
 function empaqueSource(program,sourceFormat){
-  const source=pegueLineaSource(program),saved=getPegueLineaData(sourceFormat)[program.id]||{},defs=saved.defects||[];
-  const goods=source.names.map((_,i)=>source.sizes.map((_,j)=>Math.max(0,(Number(source.injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0))));
+  const source=pegueLineaSource(program),saved=getPegueLineaData(sourceFormat)[program.id]||{},defs=saved.defects||[],injected=saved.injected||[];
+  const goods=source.names.map((_,i)=>source.sizes.map((_,j)=>Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0))));
   return {...source,goods,sourceSaved:!!saved.savedAt};
 }
 function empaqueTitle(sourceFormat){return sourceFormat==='pegue'?'EMPAQUE DE PEGUE':'EMPAQUE DE LÍNEA'}
@@ -1222,7 +1288,6 @@ function renderEmpaqueEditor(program,host,sourceFormat){
   const total=src.goods.flat().reduce((a,b)=>a+(Number(b)||0),0);
   host.innerHTML=`<div class="capellada-editor pl-editor"><div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>${title}</h3><p class="muted">${esc(program.reference)} · Lote ${esc(program.lot)}</p></div><span class="capellada-save-state">Automático</span></div>
   <p class="capellada-table-title"><strong>Información recibida de ${sourceFormat==='pegue'?'Pegue':'Línea'}</strong><span>Solo se trasladan los BUENOS. Colores, programación y tallas se recuperan automáticamente; no hay campos manuales.</span></p>
-  ${!src.plantSaved?'<p class="capellada-warning">Primero guarda Planta y luego guarda el registro de Pegue o Línea para tener los datos de origen actualizados.</p>':''}
   ${!src.sourceSaved?'<p class="capellada-warning">Aún no hay un registro guardado de '+(sourceFormat==='pegue'?'Pegue':'Línea')+'. Se muestran los Buenos calculados con los datos disponibles.</p>':''}
   <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table pl-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${src.sizes.slice(0,6).map(z=>`<th>${esc(z)}</th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${src.names.slice(0,5).map((c,i)=>`<tr><th rowspan="2">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${src.sizes.slice(0,6).map(()=>`<td class="pl-program">${esc(c.programming??'')}</td>`).join('')}<td class="pl-na">N/A</td></tr><tr><th>TOTAL</th>${src.sizes.slice(0,6).map((_,j)=>`<td>${Number(src.goods[i]?.[j])||0}</td>`).join('')}<td>${src.goods[i].reduce((a,b)=>a+(Number(b)||0),0)}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${src.sizes.slice(0,6).map((_,j)=>`<td>${src.goods.reduce((sum,row)=>sum+(Number(row[j])||0),0)}</td>`).join('')}<td>${total}</td></tr></tfoot></table></div>
   <div class="capellada-actions"><button class="button secondary" type="button" id="refresh-empaque-${id}">↻ Actualizar datos</button><button class="button secondary" type="button" id="preview-empaque-${id}">Ver Excel</button><button class="button primary" type="button" id="download-empaque-${id}">↓ Descargar ${title} (.xlsx)</button></div>

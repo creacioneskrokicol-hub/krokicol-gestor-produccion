@@ -451,8 +451,10 @@ body.modal-open{overflow:hidden}
 .pl-entry-table .pl-program-row .pl-program{color:#1655a5}
 .pl-entry-table .pl-program-row .pl-na{color:#1655a5;background:#eef5e9;font-weight:900}
 .pl-entry-table .pl-injected-row td{background:#f1f4f1;font-weight:700}
+.pl-entry-table .pl-injected-row input,.pl-entry-table .pl-defect-row input{width:100%;min-width:55px;box-sizing:border-box;border:1px solid #d5dfd9;border-radius:6px;padding:7px 5px;text-align:center;font:inherit;background:#fff}
+.pl-entry-table .pl-injected-row input{color:#17212b}
 .pl-entry-table .pl-defect-row td{color:#d93025}
-.pl-entry-table .pl-defect-row input{width:100%;min-width:55px;box-sizing:border-box;border:1px solid #d5dfd9;border-radius:6px;padding:7px 5px;text-align:center;font:inherit;color:#d93025;background:#fff}
+.pl-entry-table .pl-defect-row input{color:#d93025}
 .pl-entry-table .pl-good-row td{color:#18733c;font-weight:800}
 .pl-entry-table tfoot th,.pl-entry-table tfoot td{background:#d9ead3;font-weight:900}
 .pl-preview-sheet .pl-preview-program td{color:#0563c1;font-weight:700}

@@ -1,0 +1,14 @@
+AJUSTE DE INICIO DE SESIÓN – USUARIO inventarios.kroki
+
+Este paquete corrige el alias de inicio de sesión para que el usuario escriba:
+  inventarios.kroki
+
+Firebase Authentication autentica internamente con la cuenta que ya creaste:
+  inventarios.kroki@gmail.com
+
+Los dos usuarios actuales pueden seguir ingresando con sus correos y contraseñas.
+
+IMPORTANTE: este paquete corrige únicamente el alias de inicio de sesión. NO contiene todavía la implementación completa de permisos restringidos para el tercer usuario ni reglas Firestore específicas. No lo publiques en producción ni cambies las reglas de Firestore hasta completar y probar esa protección.
+
+UID del usuario restringido previsto:
+  JjDizJok57dmq1aMhJKiHt5lax72

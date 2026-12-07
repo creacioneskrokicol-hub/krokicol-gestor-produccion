@@ -44,3 +44,12 @@ Se corrigió la referencia del documento de metadatos de Firestore: la colecció
 
 ## Ajuste de inventario (v28)
 Las referencias I18 A, I18 BL, I18 NE, I19 BL e I19 NE se muestran como encabezados de producto con el mismo color de las categorías. No tienen número de fila ni cantidad, no suman al total y no aparecen en los selectores de modificación de cantidad ni en la administración de referencias. Se actualizó la caché PWA a `krokicol-pwa-v28`.
+
+
+## Sincronización compartida de producción (v46)
+- Programación, Capellada, Correas, Planta, Pegue, Línea y Registro de Operarios se sincronizan en tiempo real entre sesiones autenticadas mediante la colección `produccion_compartida` de Firestore.
+- Cada grupo se almacena como un documento con el ID de su clave local. Las preferencias y biblioteca de formatos continúan siendo locales.
+- La pantalla principal permite importar el respaldo JSON del supervisor. La importación agrega únicamente documentos que todavía no existan en la nube y no reemplaza documentos existentes.
+- La sincronización requiere conexión a internet y reglas de Firestore que permitan lectura y escritura a usuarios autenticados en `produccion_compartida`. Si las reglas actuales no permiten esa colección, Firebase mostrará un error y será necesario ajustar las reglas en la consola.
+- La combinación evita sobrescribir lotes distintos guardados desde dispositivos diferentes; para un mismo lote, debe evitarse editar simultáneamente el mismo registro desde dos dispositivos.
+- Antes de usar en producción, importar el respaldo del supervisor desde la pantalla principal y verificar los lotes en más de un dispositivo.

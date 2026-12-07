@@ -68,8 +68,13 @@
       </button>
     </section>
     <section class="backup-panel">
-      <div><strong>Respaldo de datos de producción</strong><p class="muted">Exporta la información guardada en este dispositivo antes de realizar cambios.</p></div>
-      <button class="button secondary" id="exportProductionBackup" type="button">↓ Exportar respaldo</button>
+      <div><strong>Producción compartida</strong><p class="muted">Los registros de programación y producción se sincronizan mediante Firebase entre los dispositivos autorizados.</p></div>
+      <p class="backup-status" id="productionSyncStatus" role="status">Esperando conexión…</p>
+      <div class="backup-actions">
+        <button class="button secondary" id="exportProductionBackup" type="button">↓ Exportar respaldo</button>
+        <button class="button secondary" id="importProductionBackup" type="button">Importar respaldo del supervisor</button>
+        <input id="productionBackupFile" type="file" accept="application/json,.json" hidden>
+      </div>
       <p class="backup-status" id="backupStatus" role="status"></p>
     </section>
     <div class="home-footer">
@@ -82,7 +87,7 @@
   
 <main class="program-screen" id="programacionView" hidden>
 <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>PROGRAMACIÓN DE LOTES</small></div></div><button class="back-home" id="programBack" type="button">← Menú principal</button></header>
-<section class="program-container" id="programListView"><div class="program-heading"><div><p class="eyebrow">GESTIÓN DE LOTES</p><h1>PROGRAMACIÓN</h1><p class="muted">Consulta y administra las programaciones registradas.</p></div><button class="button primary" id="newProgramButton">＋ AÑADIR PROGRAMACIÓN</button></div><h2 class="list-title">Lotes registrados</h2><div class="lot-list" id="lotList"></div><p class="program-footnote">Primera etapa: los lotes se guardan en este navegador. La sincronización con Firebase se conectará posteriormente.</p></section>
+<section class="program-container" id="programListView"><div class="program-heading"><div><p class="eyebrow">GESTIÓN DE LOTES</p><h1>PROGRAMACIÓN</h1><p class="muted">Consulta y administra las programaciones registradas.</p></div><button class="button primary" id="newProgramButton">＋ AÑADIR PROGRAMACIÓN</button></div><h2 class="list-title">Lotes registrados</h2><div class="lot-list" id="lotList"></div><p class="program-footnote">Los lotes se sincronizan entre los dispositivos autorizados mediante Firebase.</p></section>
 <section class="program-container editor-container" id="programEditorView" hidden><div class="editor-heading"><div><p class="eyebrow">PROGRAMACIÓN DEL LOTE</p><h1 id="editorTitle">Nueva programación</h1><p class="muted">Completa los datos que utilizarán las demás categorías.</p></div><button class="back-home dark-back" id="backToLots">← Volver a lotes</button></div>
 <div class="program-card"><div class="reference-lot-grid"><label>Referencia<input id="pReference" list="referenceSuggestions" placeholder="Ej. M15 PG" required></label><datalist id="referenceSuggestions"></datalist><label>Número de lote<input id="pLot" placeholder="Ej. 2611155" autocomplete="off" required></label></div><div class="general-grid"><label>Fecha de inicio<input id="pStartDate" type="date"></label><label>Fecha de finalización<input id="pEndDate" type="date"></label><label>Tallas<input id="pSizes" placeholder="Ej. 39, 40, 41, 42, 43, 44"></label><label>Fecha de programación<input id="pProgramDate" type="date"></label></div></div>
 <div class="program-card"><div class="table-scroll"><table class="program-table main-program-table"><thead><tr><th rowspan="2">COLOR</th><th rowspan="2">RFE</th><th colspan="2">MEZCLA</th><th rowspan="2">PROGRAMACIÓN</th><th rowspan="2">OBSERVACIONES</th></tr><tr><th class="mix-s"><input id="pMixSLabel" class="mix-label-input" type="text" value="S" aria-label="Nombre de mezcla S" maxlength="12"></th><th class="mix-l"><input id="pMixLLabel" class="mix-label-input" type="text" value="L" aria-label="Nombre de mezcla L" maxlength="12"></th></tr></thead><tbody id="mainColorRows"></tbody></table></div><div class="color-row-controls"><button class="button small-button secondary" id="addColorRow" type="button">＋ Agregar color</button><span class="muted">Puedes agregar o quitar colores según la referencia.</span></div></div>

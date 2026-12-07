@@ -459,3 +459,5 @@ body.modal-open{overflow:hidden}
 
 
 .backup-panel{max-width:1100px;margin:24px auto 0;padding:18px 20px;border:1px solid var(--line,#dce5e2);border-radius:16px;background:var(--card,#fff);display:flex;align-items:center;gap:18px;flex-wrap:wrap}.backup-panel>div{flex:1;min-width:220px}.backup-panel p{margin:5px 0 0}.backup-status{width:100%;font-size:.85rem;color:#176b50;margin:0!important}
+
+.backup-actions{display:flex;gap:10px;flex-wrap:wrap}.backup-status[data-state="error"]{color:#b42318}.backup-status[data-state="success"]{color:#176b50}

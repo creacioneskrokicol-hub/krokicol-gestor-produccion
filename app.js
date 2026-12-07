@@ -4,8 +4,7 @@ import { getFirestore, collection, doc, getDocs, onSnapshot, setDoc, deleteDoc, 
 
 const $ = id => document.getElementById(id);
 
-// Se conserva Firebase Authentication. Esta versión inicial no consulta ni modifica
-// las colecciones de producción existentes.
+// Firebase Authentication y Firestore para inventario y sincronización de producción.
 const firebaseConfig = {
   apiKey: "AIzaSyCPFKeVPFpsFSdvnK6fjjhWfo8H949lon0",
   authDomain: "krokicol-gestor-produccion.firebaseapp.com",
@@ -109,7 +108,163 @@ window.addEventListener("popstate", event => {
 $("backHome").addEventListener("click", showHome);
 $("formatsBack").addEventListener("click", showHome);
 
+// SINCRONIZACIÓN COMPARTIDA DE PRODUCCIÓN EN FIRESTORE.
+// Cada grupo de datos se guarda como un documento independiente para mantener
+// compatibilidad con las estructuras locales actuales de la aplicación.
+const PRODUCTION_KEYS = [
+  "kroki_programaciones_v1",
+  "kroki_produccion_capellada_v1",
+  "kroki_produccion_correas_v1",
+  "kroki_produccion_planta_v1",
+  "kroki_produccion_pegue_v1",
+  "kroki_produccion_linea_v1",
+  "kroki_registros_operarios_v1",
+  "kroki_registros_operarios_drafts_v1"
+];
+const PRODUCTION_COLLECTION = "produccion_compartida";
+const nativeSetItem = Storage.prototype.setItem;
+let productionSyncReady = false;
+let productionUnsubscribe = null;
+let applyingCloudData = false;
+const productionWriteQueues = new Map();
+
+function setProductionSyncStatus(message, state = "") {
+  const el = document.getElementById("productionSyncStatus");
+  if (el) {
+    el.textContent = message;
+    el.dataset.state = state;
+  }
+}
+
+// Intercepta únicamente las claves de producción; las preferencias y la
+// biblioteca de formatos siguen siendo locales, igual que antes.
+Storage.prototype.setItem = function(key, value) {
+  nativeSetItem.call(this, key, value);
+  if (this !== localStorage || !PRODUCTION_KEYS.includes(String(key)) || applyingCloudData || !productionSyncReady || !auth.currentUser) return;
+  const uid = auth.currentUser.uid;
+  const previous = productionWriteQueues.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(() => runTransaction(db, async transaction => {
+    const ref = doc(db, PRODUCTION_COLLECTION, key);
+    const current = await transaction.get(ref);
+    const mergedValue = mergeProductionPayloads(key, current.exists() ? current.data()?.value : null, String(value));
+    transaction.set(ref, { value: mergedValue, updatedAt: serverTimestamp(), updatedBy: auth.currentUser?.email || uid });
+  }));
+  productionWriteQueues.set(key, next);
+  next.then(() => setProductionSyncStatus("Sincronizado en todos los dispositivos", "success"))
+    .catch(error => {
+      console.error("Error sincronizando producción:", error);
+      setProductionSyncStatus("No se pudo guardar en la nube. Revisa conexión y reglas de Firestore.", "error");
+    });
+};
+
+function mergeProductionPayloads(key, cloudRaw, localRaw) {
+  if (!cloudRaw) return localRaw;
+  try {
+    const cloud = JSON.parse(cloudRaw), local = JSON.parse(localRaw);
+    // Programaciones: combina por ID de lote para que cambios en lotes distintos
+    // no se borren entre sí cuando dos dispositivos guardan casi al mismo tiempo.
+    if (key === "kroki_programaciones_v1" && Array.isArray(cloud) && Array.isArray(local)) {
+      const byId = new Map(cloud.map(item => [item.id, item]));
+      local.forEach(item => {
+        const previous = byId.get(item.id);
+        if (!previous || String(item.updatedAt || "") >= String(previous.updatedAt || "")) byId.set(item.id, item);
+      });
+      return JSON.stringify([...byId.values()]);
+    }
+    // Las demás áreas están indexadas por ID de lote. Conserva los otros lotes.
+    if (cloud && local && typeof cloud === "object" && typeof local === "object" && !Array.isArray(cloud) && !Array.isArray(local)) {
+      const merged = {...cloud};
+      Object.entries(local).forEach(([lotId, record]) => {
+        const old = merged[lotId];
+        const oldDate = String(old?.savedAt || old?.updatedAt || "");
+        const newDate = String(record?.savedAt || record?.updatedAt || "");
+        if (!old || !oldDate || !newDate || newDate >= oldDate) merged[lotId] = record;
+      });
+      return JSON.stringify(merged);
+    }
+  } catch (error) { console.warn("No se pudo combinar el dato compartido; se conserva el último valor local.", error); }
+  return localRaw;
+}
+
+function startProductionSync(user) {
+  if (productionUnsubscribe) productionUnsubscribe();
+  productionSyncReady = false;
+  setProductionSyncStatus("Conectando datos de producción con Firebase…");
+  productionUnsubscribe = onSnapshot(collection(db, PRODUCTION_COLLECTION), snapshot => {
+    applyingCloudData = true;
+    try {
+      snapshot.docs.forEach(item => {
+        if (PRODUCTION_KEYS.includes(item.id)) {
+          const value = item.data()?.value;
+          if (typeof value === "string") nativeSetItem.call(localStorage, item.id, value);
+        }
+      });
+    } finally {
+      applyingCloudData = false;
+    }
+    productionSyncReady = true;
+    setProductionSyncStatus("Conectado · cambios compartidos en tiempo real", "success");
+    // Refresca las listas si el usuario ya está dentro de una sección.
+    if (typeof renderLotList === "function" && !$ ("programacionView").hidden) renderLotList();
+    if (typeof renderProductionAreaLots === "function" && !$ ("areasView").hidden) renderProductionAreaLots();
+    if (typeof renderOperariosLots === "function" && !$ ("operariosView").hidden) renderOperariosLots();
+  }, error => {
+    productionSyncReady = false;
+    console.error("No se pudo escuchar la colección de producción:", error);
+    setProductionSyncStatus("Error de sincronización. Revisa las reglas de Firestore para usuarios autenticados.", "error");
+  });
+}
+
+async function importProductionBackup(file) {
+  if (!file || !auth.currentUser) return;
+  let backup;
+  try { backup = JSON.parse(await file.text()); }
+  catch { alert("El archivo no es un respaldo JSON válido."); return; }
+  if (!backup || backup.app !== "KROKICOL Gestor de Producción" || !backup.data || typeof backup.data !== "object") {
+    alert("El archivo no corresponde a un respaldo del Gestor de Producción."); return;
+  }
+  const entries = Object.entries(backup.data).filter(([key, value]) => PRODUCTION_KEYS.includes(key) && typeof value === "string");
+  if (!entries.length) { alert("El respaldo no contiene datos de producción reconocidos."); return; }
+  const proceed = confirm(`Se encontraron ${entries.length} grupos de datos en el respaldo.\n\nSe importarán únicamente los grupos que todavía no existan en Firebase. Los documentos que ya estén en la nube no se reemplazarán. ¿Continuar?`);
+  if (!proceed) return;
+  const button = document.getElementById("importProductionBackup");
+  if (button) { button.disabled = true; button.textContent = "Importando…"; }
+  try {
+    let imported = 0, skipped = 0;
+    for (const [key, value] of entries) {
+      const ref = doc(db, PRODUCTION_COLLECTION, key);
+      const result = await runTransaction(db, async transaction => {
+        const existing = await transaction.get(ref);
+        if (existing.exists()) return false;
+        transaction.set(ref, { value, updatedAt: serverTimestamp(), updatedBy: auth.currentUser?.email || "Importación de respaldo", importedAt: serverTimestamp() });
+        return true;
+      });
+      if (result) imported++; else skipped++;
+    }
+    alert(`Respaldo procesado.\nGrupos importados: ${imported}\nGrupos que ya existían y se conservaron: ${skipped}\n\nEspera a que aparezcan los datos sincronizados antes de continuar.`);
+  } catch (error) {
+    console.error(error);
+    alert("No se pudo importar el respaldo. Revisa la conexión y las reglas de Firestore. No se eliminaron los datos del archivo.");
+  } finally {
+    if (button) { button.disabled = false; button.textContent = "Importar respaldo del supervisor"; }
+    const input = document.getElementById("productionBackupFile");
+    if (input) input.value = "";
+  }
+}
+
+const importProductionButton = document.getElementById("importProductionBackup");
+if (importProductionButton) importProductionButton.addEventListener("click", () => document.getElementById("productionBackupFile")?.click());
+const productionBackupInput = document.getElementById("productionBackupFile");
+if (productionBackupInput) productionBackupInput.addEventListener("change", event => importProductionBackup(event.target.files?.[0]));
+
 onAuthStateChanged(auth, user => {
+  if (user) startProductionSync(user);
+  else {
+    productionSyncReady = false;
+    if (productionUnsubscribe) productionUnsubscribe();
+    productionUnsubscribe = null;
+    setProductionSyncStatus("Inicia sesión para sincronizar la producción.");
+  }
   if (user && !history.state?.krokiApp) {
     history.replaceState({ krokiApp: true, krokiView: "home" }, "", location.href);
   }

@@ -255,10 +255,20 @@ function startProductionSync(user) {
     }
     productionSyncReady = true;
     setProductionSyncStatus("Conectado · cambios compartidos en tiempo real", "success");
-    // Refresca las listas si el usuario ya está dentro de una sección.
-    if (typeof renderLotList === "function" && !$ ("programacionView").hidden) renderLotList();
-    if (typeof renderProductionAreaLots === "function" && !$ ("areasView").hidden) renderProductionAreaLots();
-    if (typeof renderOperariosLots === "function" && !$ ("operariosView").hidden) renderOperariosLots();
+    // Solo reconstruye una lista cuando cambia el grupo de datos que la alimenta.
+    // Los cambios de cantidades de un formato NO deben volver a dibujar el listado
+    // de áreas, porque eso cerraba el formato y quitaba el foco del campo mientras se escribía.
+    const changedIds = new Set(snapshot.docChanges().map(change => change.doc.id));
+    if (changedIds.has("kroki_programaciones_v1")) {
+      if (typeof renderLotList === "function" && !$("programacionView").hidden) renderLotList();
+      if (typeof renderProductionAreaLots === "function" && !$("areasView").hidden) renderProductionAreaLots();
+      if (typeof renderOperariosLots === "function" && !$("operariosView").hidden) renderOperariosLots();
+    } else if (
+      (changedIds.has("kroki_registros_operarios_v1") || changedIds.has("kroki_registros_operarios_drafts_v1")) &&
+      typeof renderOperariosLots === "function" && !$("operariosView").hidden
+    ) {
+      renderOperariosLots();
+    }
   }, error => {
     productionSyncReady = false;
     console.error("No se pudo escuchar la colección de producción:", error);
@@ -694,21 +704,29 @@ $("areasBack").addEventListener("click",showHome);
 // Guarda cada cambio de los formularios de producción en el almacenamiento local del dispositivo.
 // Así no dependemos de que la persona recuerde pulsar "Guardar registro".
 function bindProductionAutosave(host, save, badgeId){
-  const persist=(event)=>{
+  let saveTimer = null;
+  const persist=(event, immediate=false)=>{
     if(event?.target?.matches?.('.cap-size-select')) return; // Este selector ya guarda y reconstruye el formato por su cuenta.
-    try{
-      const badge=document.getElementById(badgeId);
-      if(badge) badge.textContent='Guardando…';
-      save();
-      if(badge) badge.textContent='Guardado automáticamente';
-    }catch(error){
-      console.error('No se pudo guardar automáticamente el registro:',error);
-      const badge=document.getElementById(badgeId);
-      if(badge) badge.textContent='Error al guardar';
-    }
+    const badge=document.getElementById(badgeId);
+    if(badge) badge.textContent='Guardando…';
+    if(saveTimer) clearTimeout(saveTimer);
+    const runSave=()=>{
+      saveTimer=null;
+      try{
+        save();
+        if(badge) badge.textContent='Guardado automáticamente';
+      }catch(error){
+        console.error('No se pudo guardar automáticamente el registro:',error);
+        if(badge) badge.textContent='Error al guardar';
+      }
+    };
+    // Espera a que la persona termine de escribir el número completo.
+    // El evento change guarda inmediatamente al salir del campo.
+    if(immediate) runSave();
+    else saveTimer=setTimeout(runSave,700);
   };
-  host.addEventListener('input',persist);
-  host.addEventListener('change',persist);
+  host.addEventListener('input',event=>persist(event,false));
+  host.addEventListener('change',event=>persist(event,true));
 }
 
 // CAPELLADA: captura local por lote, visor y descarga individual desde la plantilla oficial.

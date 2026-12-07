@@ -20,7 +20,14 @@
       <p class="muted">Ingresa con tu usuario o correo y contraseña autorizados.</p>
       <form id="loginForm" class="auth-form">
         <label>Usuario o correo electrónico<input id="loginEmail" type="text" autocomplete="username" required placeholder="inventarios.kroki o correo@empresa.com"></label>
-        <label>Contraseña<input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Tu contraseña"></label>
+        <label>Contraseña
+          <span class="password-field">
+            <input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Tu contraseña">
+            <button class="password-toggle" id="togglePassword" type="button" aria-label="Mostrar contraseña" aria-pressed="false" title="Mostrar contraseña">
+              <svg class="password-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </span>
+        </label>
         <button class="button primary" id="loginButton" type="submit">Ingresar</button>
         <p id="loginMessage" class="auth-message" role="alert"></p>
       </form>
@@ -72,7 +79,7 @@
       <p class="backup-status" id="productionSyncStatus" role="status">Esperando conexión…</p>
       <div class="backup-actions">
         <button class="button secondary" id="exportProductionBackup" type="button">↓ Exportar respaldo</button>
-        <button class="button secondary" id="importProductionBackup" type="button">Importar respaldo del supervisor</button>
+        <button class="button secondary" id="importProductionBackup" type="button">Importar respaldo </button>
         <input id="productionBackupFile" type="file" accept="application/json,.json" hidden>
       </div>
       <p class="backup-status" id="backupStatus" role="status"></p>

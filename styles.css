@@ -12,7 +12,26 @@ h1{font-size:clamp(30px,4vw,42px);margin:0 0 9px;letter-spacing:-1.2px}
 .auth-form{display:grid;gap:15px;margin-top:25px}
 .auth-form label{display:grid;gap:7px;font-size:12px;font-weight:700;color:#46534f}
 .auth-form input{height:44px;border:1px solid #dce4e0;border-radius:9px;padding:0 12px;font:inherit}
-.auth-form input:focus{outline:3px solid #1d65591a;border-color:var(--green2)}
+.auth-form input:focus{outline:3px solid #1d65591a;border-color:var(--green2)}.password-field{position:relative;display:block}
+.password-field input{width:100%;padding-right:48px}
+.password-toggle{position:absolute;right:7px;top:50%;transform:translateY(-50%);width:34px;height:34px;border:0;border-radius:7px;background:transparent;color:#52635d;display:grid;place-items:center;cursor:pointer}
+.password-toggle:hover{background:#edf3f0;color:var(--green)}
+.password-toggle:focus-visible{outline:2px solid var(--green2);outline-offset:1px}
+
+/* Corrección: el botón del ojo no debe heredar el ancho completo del botón de ingreso. */
+.auth-form .password-toggle{
+  width:34px;
+  min-width:34px;
+  height:34px;
+  min-height:34px;
+  padding:0;
+  z-index:2;
+  right:7px;
+  top:50%;
+  transform:translateY(-50%);
+}
+.password-eye{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
 .button{border:0;border-radius:9px;padding:12px 16px;font-weight:700;font-size:12px;cursor:pointer}
 .primary{background:var(--green);color:white}
 .auth-form button{width:100%;min-height:44px}

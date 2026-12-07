@@ -29,7 +29,7 @@
 
   <main class="home-screen" id="homeScreen" hidden>
     <section class="home-intro">
-      <p class="eyebrow">GESTOR INTERNO</p>
+      <div class="home-intro-top"><p class="eyebrow">GESTOR INTERNO</p><div class="session-actions"><span class="session-badge" id="activeSessionBadge" hidden></span><button class="back-home logout-home" id="logoutButton" type="button">Cerrar sesión</button></div></div>
       <h1>Control de producción</h1>
       <p class="muted">Selecciona la sección que deseas utilizar.</p>
     </section>
@@ -53,7 +53,7 @@
       </button>
     </section>
 
-    <section class="formats-section">
+    <section class="formats-section formats-guide-section">
       <button class="formats-card" data-section="formatos" type="button">
         <span class="formats-icon">▧</span>
         <span><strong>Formatos Guía App</strong><small>Biblioteca de formatos base</small></span>
@@ -79,7 +79,6 @@
     </section>
     <div class="home-footer">
       <p>KROKICOL · Herramienta interna de apoyo a producción</p>
-      <button class="back-home logout-home" id="logoutButton" type="button">Cerrar sesión</button>
     </div>
   </main>
 

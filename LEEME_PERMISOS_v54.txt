@@ -1,0 +1,21 @@
+PERMISOS KROKI - VERSION 54
+
+Roles autorizados por UID:
+- Administrador (Creaciones KROKI): K8NqFswOi2dxfovzQnZ4t7fKosL2
+- Supervisor (Producción): 6ScLcSUflCa00BB99FLeRnMoBVl1
+- Inventarios: JjDizJok57dmq1aMhJKiHt5lax72
+
+Administrador: acceso completo, incluida la biblioteca Formatos Guía App.
+Supervisor: acceso operativo completo (programación, lotes, áreas, registros, operarios e inventario); puede crear, editar y eliminar lotes/registros, incluso lotes terminados. No puede abrir ni modificar la biblioteca Formatos Guía App.
+Inventarios: solo consulta y movimientos de existencias; no puede acceder a producción ni ver historial de movimientos.
+
+PASOS ANTES DE PUBLICAR
+1. Haz una copia de seguridad de las reglas actuales de Firestore.
+2. En Firebase Console > Firestore Database > Rules, reemplaza las reglas por el archivo firestore.rules y pulsa Publicar.
+3. Publica el contenido de esta carpeta en el hosting actual.
+4. Prueba el inicio de sesión con cada una de las tres cuentas.
+
+IMPORTANTE SOBRE FORMATOS GUÍA
+La pantalla de biblioteca y sus controles quedan reservados al UID administrador en la interfaz. Las plantillas XLSX que están dentro de /templates siguen siendo archivos estáticos del sitio, porque la aplicación las utiliza para generar los Excel operativos. Quien conozca sus URLs podría descargarlas directamente. Para impedir también ese acceso directo y sincronizar las modificaciones de plantillas entre dispositivos, hay que migrar esos archivos a Firebase Storage con reglas de acceso; esta versión no hace esa migración.
+
+La biblioteca de formatos personalizados se almacena actualmente en el navegador (localStorage), no en Firebase. Por eso, los cambios que haga el administrador en su navegador no se replican automáticamente en el dispositivo del supervisor.

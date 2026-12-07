@@ -1,14 +1,24 @@
-AJUSTE DE INICIO DE SESIÓN – USUARIO inventarios.kroki
+USUARIO: inventarios.kroki
 
-Este paquete corrige el alias de inicio de sesión para que el usuario escriba:
-  inventarios.kroki
+Inicio de sesión: escribe inventarios.kroki y la contraseña asignada.
+Firebase Authentication utiliza internamente inventarios.kroki@gmail.com.
 
-Firebase Authentication autentica internamente con la cuenta que ya creaste:
-  inventarios.kroki@gmail.com
+PERMISOS
+- Consultar el inventario completo.
+- Sumar y restar cantidades de existencias.
+- Descargar únicamente el Excel del inventario.
+- No puede acceder a programación, áreas de producción, operarios, formatos ni respaldos.
+- No puede agregar/retirar referencias, consultar historial de movimientos ni eliminar registros.
 
-Los dos usuarios actuales pueden seguir ingresando con sus correos y contraseñas.
+CUENTAS AUTORIZADAS
+Administradores (acceso completo):
+- K8NqFswOi2dxfovzQnZ4t7fKosL2
+- 6ScLcSUflCa00BB99FLeRnMoBVl1
 
-IMPORTANTE: este paquete corrige únicamente el alias de inicio de sesión. NO contiene todavía la implementación completa de permisos restringidos para el tercer usuario ni reglas Firestore específicas. No lo publiques en producción ni cambies las reglas de Firestore hasta completar y probar esa protección.
+Inventario (acceso restringido):
+- JjDizJok57dmq1aMhJKiHt5lax72
 
-UID del usuario restringido previsto:
-  JjDizJok57dmq1aMhJKiHt5lax72
+IMPORTANTE: para activar la protección del servidor, publica el contenido de firestore.rules en Firebase Console > Firestore Database > Rules y pulsa Publicar.
+Las reglas usan una lista cerrada de UID: cualquier cuarta cuenta queda sin acceso automáticamente.
+
+Versión de caché PWA: v55.

@@ -18,6 +18,123 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+// Roles cerrados por UID: solo Creaciones KROKI administra la aplicación.
+const ADMIN_UID = "K8NqFswOi2dxfovzQnZ4t7fKosL2";
+const SUPERVISOR_UID = "6ScLcSUflCa00BB99FLeRnMoBVl1";
+const INVENTORY_ONLY_UID = "JjDizJok57dmq1aMhJKiHt5lax72";
+function isAdminUser(user = auth.currentUser) { return !!user && user.uid === ADMIN_UID; }
+function isSupervisorUser(user = auth.currentUser) { return !!user && user.uid === SUPERVISOR_UID; }
+function isInventoryOnlyUser(user = auth.currentUser) { return !!user && user.uid === INVENTORY_ONLY_UID; }
+function canOperateProduction(user = auth.currentUser) { return isAdminUser(user) || isSupervisorUser(user); }
+function isAuthorizedUser(user = auth.currentUser) { return canOperateProduction(user) || isInventoryOnlyUser(user); }
+function getSessionRoleLabel(user = auth.currentUser) {
+  if (isAdminUser(user)) return "Administrador";
+  if (isSupervisorUser(user)) return "Producción";
+  if (isInventoryOnlyUser(user)) return "Inventario";
+  return "Sin sesión";
+}
+function updateSessionIndicators(user = auth.currentUser) {
+  const role = getSessionRoleLabel(user);
+  const active = !!user && isAuthorizedUser(user);
+  const homeBadge = $("activeSessionBadge");
+  if (homeBadge) {
+    homeBadge.textContent = active ? `Sesión: ${role}` : "";
+    homeBadge.hidden = !active;
+    homeBadge.dataset.role = role.toLowerCase();
+  }
+  document.querySelectorAll(".topbar").forEach(header => {
+    let badge = header.querySelector(":scope > .session-badge");
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "session-badge topbar-session-badge";
+      const backButton = Array.from(header.children).find(el => el.matches("button"));
+      header.insertBefore(badge, backButton || null);
+    }
+    badge.textContent = active ? `Sesión: ${role}` : "";
+    badge.hidden = !active;
+    badge.dataset.role = role.toLowerCase();
+  });
+}
+function writeProductionExcel(...args) { if (isInventoryOnlyUser()) { alert("Tu perfil solo puede descargar el Excel de Inventario."); return; } return XLSX.writeFile(...args); }
+function applyUserPermissions(user) {
+  const inventoryOnly = isInventoryOnlyUser(user);
+  const admin = isAdminUser(user);
+  document.body.classList.toggle("inventory-readonly", inventoryOnly);
+  document.querySelectorAll("[data-section]").forEach(button => {
+    // El usuario de inventarios puede consultar todas las secciones.
+    button.hidden = false;
+  });
+  // Todos pueden consultar la biblioteca maestra; solo el administrador la modifica.
+  document.querySelectorAll(".formats-guide-section").forEach(section => { section.hidden = false; });
+  document.querySelectorAll(".backup-panel").forEach(section => { section.hidden = false; });
+  const referencesButton = $("openReferencesButton");
+  if (referencesButton) referencesButton.hidden = inventoryOnly;
+  const intro = document.querySelector(".home-intro .muted");
+  if (intro) intro.textContent = inventoryOnly
+    ? "Puedes consultar todas las secciones. Solo puedes actualizar las existencias del inventario."
+    : admin ? "Acceso de administrador: puedes gestionar toda la aplicación."
+    : "Acceso de supervisor: puedes gestionar la operación y los registros.";
+  applyInventoryReadOnlyUI();
+}
+
+// Refuerza la vista de solo lectura del usuario de inventarios en pantallas
+// dinámicas (formatos, tablas y registros que se dibujan después de iniciar sesión).
+function applyInventoryReadOnlyUI() {
+  if (!isInventoryOnlyUser()) return;
+  const hide = selector => document.querySelectorAll(selector).forEach(el => { el.hidden = true; });
+  // Inventarios puede navegar y consultar, pero no ejecutar acciones de producción.
+  hide("#newProgramButton, #saveProgramButton, #finishProgramButton, #openFormatPicker, #addColorRow, #importProductionBackup, #exportProductionBackup, #addFormatInput, .upload-button, .remove-format, #openReferencesButton, #clearOperariosEntries, #addOperarioEntry, #clearOperarioForm, #downloadOperariosExcel, #downloadFromPreview, [data-delete-lot], [data-delete-operario], [data-remove-color], [data-remove-inventory], .backup-panel");
+
+  const readOnlyRoots = ["#programacionView", "#operariosView", "#areasView", "#sectionView", "#formatsView", "#blankFormatsView"];
+  readOnlyRoots.forEach(rootSelector => {
+    const root = document.querySelector(rootSelector);
+    if (!root) return;
+    // Todos los campos de estos módulos son de consulta para el usuario de inventarios.
+    root.querySelectorAll("input, textarea, select").forEach(el => {
+      if (el.id === "blankLotSearch") { el.disabled = false; el.readOnly = false; return; }
+      el.disabled = true;
+      el.readOnly = true;
+    });
+    // Bloquea cualquier descarga de plantillas, formatos por lote o respaldos.
+    root.querySelectorAll('a[download], button[id*="download" i], button[class*="download" i]').forEach(el => { el.hidden = true; el.disabled = true; });
+    root.querySelectorAll("a[download]").forEach(el => { el.removeAttribute("download"); el.setAttribute("aria-disabled", "true"); });
+    // Oculta botones operativos; conserva navegación, consulta y vista previa.
+    const actionLabel = /descargar|exportar|guardar|limpiar|agregar operario|añadir operario|eliminar|retirar|actualizar datos|terminar lote|añadir programación|agregar programación|agregar color|elegir formatos|importar respaldo|confirmar selección|subir formato|modificar/i;
+    root.querySelectorAll("button").forEach(button => {
+      const label = (button.textContent || "").trim().replace(/[＋↓×]/g, "").trim();
+      if (actionLabel.test(label) || button.matches("[data-remove], [data-remove-color], [data-delete-operario], [data-delete-lot]")) {
+        button.hidden = true;
+        button.disabled = true;
+      }
+    });
+  });
+  // La biblioteca guía se puede consultar, pero no descargar sus archivos.
+  document.querySelectorAll("#formatsView a[download], #formatGrid a, .format-toolbar a").forEach(link => {
+    link.hidden = true;
+    link.setAttribute("aria-disabled", "true");
+    link.removeAttribute("download");
+    link.addEventListener("click", event => { event.preventDefault(); event.stopImmediatePropagation(); }, true);
+  });
+  // El usuario puede abrir un lote y sus vistas previas, pero nunca editarlo.
+  document.querySelectorAll("[data-edit-lot]").forEach(button => { if (button.textContent !== "Consultar") button.textContent = "Consultar"; });
+}
+
+// Segunda barrera: impide las acciones de escritura/descarga aunque se invoquen
+// desde consola o desde un control que se haya renderizado después.
+document.addEventListener("click", event => {
+  if (!isInventoryOnlyUser()) return;
+  const target = event.target.closest("a[download], #exportProductionBackup, #importProductionBackup, #addOperarioEntry, #clearOperarioForm, #clearOperariosEntries, #downloadOperariosExcel, #downloadFromPreview, [id^='download-'], [id^='downloadCapellada'], [id^='downloadCorreas'], [id^='downloadPlanta']");
+  if (target && !target.closest("#inventoryView")) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    alert("Tu perfil solo puede descargar el Excel de Inventario.");
+  }
+}, true);
+
+
+const inventoryReadOnlyObserver = new MutationObserver(() => applyInventoryReadOnlyUI());
+inventoryReadOnlyObserver.observe(document.documentElement, { childList: true, subtree: true });
+
 const sections = {
   programacion: {
     title: "Programación",
@@ -144,6 +261,9 @@ function setProductionSyncStatus(message, state = "") {
 // Intercepta únicamente las claves de producción; las preferencias y la
 // biblioteca de formatos siguen siendo locales, igual que antes.
 Storage.prototype.setItem = function(key, value) {
+  // Inventarios puede consultar la información de producción, pero nunca guardarla.
+  // Los datos recibidos desde Firestore se aplican mediante nativeSetItem y sí se permiten.
+  if (this === localStorage && PRODUCTION_KEYS.includes(String(key)) && isInventoryOnlyUser() && !applyingCloudData) return;
   nativeSetItem.call(this, key, value);
   if (this !== localStorage || !PRODUCTION_KEYS.includes(String(key)) || applyingCloudData || !productionSyncReady || !auth.currentUser) return;
   const uid = auth.currentUser.uid;
@@ -282,6 +402,7 @@ function startProductionSync(user) {
 }
 
 async function importProductionBackup(file) {
+  if (isInventoryOnlyUser()) { alert("Tu usuario no tiene permisos para importar respaldos de producción."); return; }
   if (!file || !auth.currentUser) return;
   let backup;
   try { backup = JSON.parse(await file.text()); }
@@ -324,6 +445,13 @@ const productionBackupInput = document.getElementById("productionBackupFile");
 if (productionBackupInput) productionBackupInput.addEventListener("change", event => importProductionBackup(event.target.files?.[0]));
 
 onAuthStateChanged(auth, user => {
+  if (user && !isAuthorizedUser(user)) {
+    console.warn("Inicio de sesión rechazado: UID no autorizado.", user.uid);
+    signOut(auth).finally(() => {
+      alert("Esta cuenta no está autorizada para utilizar el Gestor KROKI. Contacta al administrador.");
+    });
+    return;
+  }
   if (user) startProductionSync(user);
   else {
     productionSyncReady = false;
@@ -331,6 +459,8 @@ onAuthStateChanged(auth, user => {
     productionUnsubscribe = null;
     setProductionSyncStatus("Inicia sesión para sincronizar la producción.");
   }
+  updateSessionIndicators(user);
+  applyUserPermissions(user);
   if (user && !history.state?.krokiApp) {
     history.replaceState({ krokiApp: true, krokiView: "home" }, "", location.href);
   }
@@ -355,10 +485,11 @@ function getPrograms(){try{return JSON.parse(localStorage.getItem(PROGRAM_KEY)||
 function savePrograms(x){localStorage.setItem(PROGRAM_KEY,JSON.stringify(x))}
 function makeId(){return "lot_"+Date.now()+"_"+Math.random().toString(36).slice(2,8)}
 function showLotList(){$("programListView").hidden=false;$("programEditorView").hidden=true;renderLotList()}
-function renderLotList(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));$("lotList").innerHTML=lots.length?lots.map(x=>`<article class="lot-row"><div class="lot-name">${escapeHtml(x.reference||"Sin referencia")} - ${escapeHtml(x.lot||"Sin lote")}</div><div class="lot-row-actions"><span class="lot-status ${x.status==="finished"?"finished":"in-progress"}">${x.status==="finished"?"Terminado":"En proceso"}</span><button class="button small-button" data-edit-lot="${escapeHtml(x.id)}">${x.status==="finished"?"Ver":"Editar"}</button>${x.status==="finished"?`<button class="button small-button danger-button" type="button" data-delete-lot="${escapeHtml(x.id)}">Eliminar</button>`:""}</div></article>`).join(""):'<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Selecciona “Añadir programación” para crear el primero.</span></div>';document.querySelectorAll("[data-edit-lot]").forEach(b=>b.addEventListener("click",()=>openProgram(b.dataset.editLot)));document.querySelectorAll("[data-delete-lot]").forEach(b=>b.addEventListener("click",()=>deleteFinishedProgram(b.dataset.deleteLot)))}
+function renderLotList(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));const readOnly=isInventoryOnlyUser();$("newProgramButton").hidden=readOnly;$("lotList").innerHTML=lots.length?lots.map(x=>`<article class="lot-row"><div class="lot-name">${escapeHtml(x.reference||"Sin referencia")} - ${escapeHtml(x.lot||"Sin lote")}</div><div class="lot-row-actions"><span class="lot-status ${x.status==="finished"?"finished":"in-progress"}">${x.status==="finished"?"Terminado":"En proceso"}</span><button class="button small-button" data-edit-lot="${escapeHtml(x.id)}">${readOnly?"Consultar":"Editar"}</button>${readOnly?"":`<button class="button small-button danger-button" type="button" data-delete-lot="${escapeHtml(x.id)}">Eliminar</button>`}</div></article>`).join(""):'<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Los lotes aparecerán cuando estén registrados.</span></div>';document.querySelectorAll("[data-edit-lot]").forEach(b=>b.addEventListener("click",()=>openProgram(b.dataset.editLot)));document.querySelectorAll("[data-delete-lot]").forEach(b=>b.addEventListener("click",()=>deleteFinishedProgram(b.dataset.deleteLot)));applyInventoryReadOnlyUI()}
 async function deleteFinishedProgram(id){
+  if (!canOperateProduction()) { alert("Tu usuario no tiene permisos para eliminar lotes."); return; }
   const program=getPrograms().find(x=>x.id===id);
-  if(!program||program.status!=="finished")return;
+  if(!program)return;
   const label=`${program.reference||"Sin referencia"} - ${program.lot||"Sin lote"}`;
   if(!confirm(`¿Eliminar definitivamente el lote ${label}?\n\nSe borrarán su programación, los registros de producción de todos sus formatos y los registros de operarios asociados. Esta acción no se puede deshacer.`))return;
   const button=document.querySelector(`[data-delete-lot="${CSS.escape(id)}"]`);
@@ -392,7 +523,7 @@ function openProgram(id=null){
   if(id&&!old)return;
   $("programListView").hidden=true;$("programEditorView").hidden=false;
   $("editorTitle").textContent=old?`${old.reference} - ${old.lot}`:"Nueva programación";
-  const locked=old?.status==="finished";
+  const locked=isInventoryOnlyUser(); // Inventarios consulta los lotes sin poder modificarlos.
   $("editorMessage").textContent=locked?"Lote terminado: consulta de solo lectura.":"";
   const now=new Date(),today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
   const data=old||{reference:"",lot:"",startDate:"",endDate:"",sizes:"",programDate:today,colors:Array.from({length:4},(_,i)=>({name:`COLOR ${i+1}`})),formats:[],capellada:Array(4).fill(""),correas:Array(4).fill("")};
@@ -448,13 +579,14 @@ function collectProgram(){
     return{name:g("name"),rfe:g("rfe"),mixS:g("mixS").replace(",", "."),mixL:g("mixL").replace(",", "."),programming:g("programming"),observations:g("observations")};
   });
   const area=id=>[...document.querySelectorAll(`[data-area="${id}"]`)].map(el=>el.value||"");
-  return{id:currentProgramId||makeId(),reference:$('pReference').value.trim(),lot:($('pLot').value||'').trim(),startDate:$('pStartDate').value,endDate:$('pEndDate').value,sizes:$('pSizes').value.trim(),programDate:$('pProgramDate').value,mixSLabel:$('pMixSLabel').value.trim()||'S',mixLLabel:$('pMixLLabel').value.trim()||'L',colors,formats:[...draftSelectedFormats],capellada:area("capelladaRows"),correas:area("correasRows"),status:"in-progress",updatedAt:new Date().toISOString()};
+  const previous=currentProgramId?getPrograms().find(x=>x.id===currentProgramId):null;
+  return{id:currentProgramId||makeId(),reference:$('pReference').value.trim(),lot:($('pLot').value||'').trim(),startDate:$('pStartDate').value,endDate:$('pEndDate').value,sizes:$('pSizes').value.trim(),programDate:$('pProgramDate').value,mixSLabel:$('pMixSLabel').value.trim()||'S',mixLLabel:$('pMixLLabel').value.trim()||'L',colors,formats:[...draftSelectedFormats],capellada:area("capelladaRows"),correas:area("correasRows"),status:previous?.status||"in-progress",updatedAt:new Date().toISOString()};
 }
 function validateProgram(d){if(!d.reference||!d.lot){alert("Completa la referencia y el número de lote.");return false}const duplicate=getPrograms().find(x=>x.id!==d.id&&x.lot.trim().toLowerCase()===d.lot.toLowerCase());if(duplicate){alert(`El lote ${d.lot} ya está registrado para ${duplicate.reference}.`);return false}return true}
 function persistProgram(d){const all=getPrograms(),i=all.findIndex(x=>x.id===d.id);if(i<0)all.push(d);else all[i]=d;savePrograms(all);ensureOperariosLot(d)}
 function saveCurrentProgram(){const d=collectProgram();if(!validateProgram(d))return;persistProgram(d);currentProgramId=d.id;$('editorTitle').textContent=`${d.reference} - ${d.lot}`;$('editorMessage').textContent="Programación guardada correctamente.";updateReferenceSuggestions()}
 async function finishCurrentProgram(){const d=collectProgram();if(!validateProgram(d))return;if(!confirm("¿Terminar este lote? Quedará cerrado y se descargará su programación en Excel."))return;d.status="finished";d.endDate=d.endDate||new Date().toISOString().slice(0,10);persistProgram(d);try{await downloadProgramExcel(d)}catch(e){console.error(e);alert("El lote quedó terminado, pero no se pudo generar el Excel. Comprueba la conexión.")}showLotList()}
-async function downloadProgramExcel(d){if(!window.XLSX)throw Error("No está disponible la herramienta Excel");const res=await fetch("templates/01_PROGRAMACI_N.xlsx");if(!res.ok)throw Error("No se encontró la plantilla oficial");const wb=XLSX.read(await res.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets["PROGRAMACIÓN"]||wb.Sheets[wb.SheetNames[0]];const put=(cell,v)=>{if(v!==undefined&&v!==null&&v!=="")ws[cell]={...(ws[cell]||{}),t:"s",v:String(v)}};put("A1",`PROGRAMACIÓN - ${d.reference} - LOTE ${d.lot}`);put("A2",`FECHA DE INICIO: ${d.startDate||""}`);put("D2",`FECHA DE FINALIZACIÓN: ${d.endDate||""}`);put("A3",`TALLAS: ${d.sizes||""}`);put("D3",`FECHA DE PROGRAMACIÓN: ${d.programDate||""}`);d.colors.forEach((c,i)=>{let n=i+6;put(`A${n}`,c.name);put(`B${n}`,c.rfe);put(`C${n}`,c.mixS);put(`D${n}`,c.mixL);put(`E${n}`,c.programming);put(`F${n}`,c.observations)});if(d.formats.includes("capellada"))d.capellada.forEach((v,i)=>{put(`A${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`B${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`A${n}`])ws[`A${n}`].v="";if(ws[`B${n}`])ws[`B${n}`].v=""}if(d.formats.includes("correas"))d.correas.forEach((v,i)=>{put(`D${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`E${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`D${n}`])ws[`D${n}`].v="";if(ws[`E${n}`])ws[`E${n}`].v=""}XLSX.writeFile(wb,formatDownloadName(d.reference,d.lot,"Programación"),{cellStyles:true})}
+async function downloadProgramExcel(d){if(!window.XLSX)throw Error("No está disponible la herramienta Excel");const res=await fetch("templates/01_PROGRAMACI_N.xlsx");if(!res.ok)throw Error("No se encontró la plantilla oficial");const wb=XLSX.read(await res.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets["PROGRAMACIÓN"]||wb.Sheets[wb.SheetNames[0]];const put=(cell,v)=>{if(v!==undefined&&v!==null&&v!=="")ws[cell]={...(ws[cell]||{}),t:"s",v:String(v)}};put("A1",`PROGRAMACIÓN - ${d.reference} - LOTE ${d.lot}`);put("A2",`FECHA DE INICIO: ${d.startDate||""}`);put("D2",`FECHA DE FINALIZACIÓN: ${d.endDate||""}`);put("A3",`TALLAS: ${d.sizes||""}`);put("D3",`FECHA DE PROGRAMACIÓN: ${d.programDate||""}`);d.colors.forEach((c,i)=>{let n=i+6;put(`A${n}`,c.name);put(`B${n}`,c.rfe);put(`C${n}`,c.mixS);put(`D${n}`,c.mixL);put(`E${n}`,c.programming);put(`F${n}`,c.observations)});if(d.formats.includes("capellada"))d.capellada.forEach((v,i)=>{put(`A${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`B${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`A${n}`])ws[`A${n}`].v="";if(ws[`B${n}`])ws[`B${n}`].v=""}if(d.formats.includes("correas"))d.correas.forEach((v,i)=>{put(`D${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`E${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`D${n}`])ws[`D${n}`].v="";if(ws[`E${n}`])ws[`E${n}`].v=""}writeProductionExcel(wb,formatDownloadName(d.reference,d.lot,"Programación"),{cellStyles:true})}
 function safeName(x){return String(x||"").replace(/[\\/:*?"<>|]+/g,"_").replace(/\s+/g,"_")}
 function formatDownloadName(reference, lot, format){const clean=v=>String(v||"").replace(/[\\/:*?"<>|]+/g,"-").replace(/\s+/g," ").trim();return `${clean(reference)} - ${clean(lot)} - ${clean(format)}.xlsx`;}
 $('addColorRow').addEventListener('click',addColorRow);
@@ -488,6 +620,8 @@ const customKey = "kroki_custom_formats_v1";
 function getRemoved(){try{return JSON.parse(localStorage.getItem(libraryKey)||"[]")}catch{return []}}
 function getCustom(){try{return JSON.parse(localStorage.getItem(customKey)||"[]")}catch{return []}}
 function renderFormats(){
+  const upload=$("addFormatInput")?.closest(".upload-button");
+  if(upload) upload.hidden=!isAdminUser();
   const removed=getRemoved(), custom=getCustom();
   const items=baseFormats.filter(x=>!removed.includes(x[0])).map(x=>({id:x[0],name:x[1],desc:x[2],url:x[3],builtin:true})).concat(custom);
   $("formatCount").textContent=`${items.length} formato${items.length===1?"":"s"} disponible${items.length===1?"":"s"}`;
@@ -497,16 +631,18 @@ function renderFormats(){
       <div class="format-meta"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.desc||"Plantilla agregada a la biblioteca")}</small></div>
       <div class="format-actions">
         <a href="${item.url}" ${item.builtin?'download':`download="${escapeHtml(item.fileName||"formato.xlsx")}"`}>Descargar</a>
-        <button class="remove-format" data-remove="${escapeHtml(item.id)}">Retirar</button>
+        ${isAdminUser()?`<button class="remove-format" data-remove="${escapeHtml(item.id)}">Retirar</button>`:""}
       </div>
     </article>`).join("") || '<p class="muted">No hay formatos en la biblioteca. Agrega una plantilla para comenzar.</p>';
   document.querySelectorAll("[data-remove]").forEach(btn=>btn.addEventListener("click",()=>{
+    if (!isAdminUser()) { alert("Solo el administrador puede retirar Formatos Guía App."); return; }
     const id=btn.dataset.remove;
     if(!confirm("¿Retirar este formato de la biblioteca? Esto no elimina la plantilla original del proyecto ni los archivos ya descargados."))return;
     if(baseFormats.some(x=>x[0]===id)){const r=getRemoved();if(!r.includes(id))r.push(id);localStorage.setItem(libraryKey,JSON.stringify(r));}
     else {localStorage.setItem(customKey,JSON.stringify(getCustom().filter(x=>x.id!==id)));}
     renderFormats();
   }));
+  applyInventoryReadOnlyUI();
 }
 function resetBlankFormats(){const input=$("blankLotSearch");input.value="";$("blankLotMessage").textContent="Escribe el lote para consultar su programación.";$("blankFormatGrid").innerHTML='<p class="muted">Los formatos aparecerán cuando selecciones un lote.</p>';}
 function findProgramByLot(value){const q=String(value||"").trim().toLocaleLowerCase("es");if(!q)return null;return getPrograms().find(p=>String(p.lot||"").trim().toLocaleLowerCase("es")===q)||null;}
@@ -633,7 +769,7 @@ async function buildBlankAreaWorkbook(d,area){
   }
   return wb;
 }
-async function downloadBlankAreaExcel(d,area){const wb=await buildBlankAreaWorkbook(d,area);const meta=BLANK_FORMATS.find(x=>x[0]===area);const formatName=meta[1].replace(/^\d+\.\s*/,"");XLSX.writeFile(wb,formatDownloadName(d.reference,d.lot,formatName),{cellStyles:true});}
+async function downloadBlankAreaExcel(d,area){const wb=await buildBlankAreaWorkbook(d,area);const meta=BLANK_FORMATS.find(x=>x[0]===area);const formatName=meta[1].replace(/^\d+\.\s*/,"");writeProductionExcel(wb,formatDownloadName(d.reference,d.lot,formatName),{cellStyles:true});}
 let blankPreviewProgram=null,blankPreviewArea=null;
 async function openBlankPreview(program,area){
   const meta=BLANK_FORMATS.find(x=>x[0]===area);if(!meta)throw Error("Formato no válido");
@@ -785,7 +921,7 @@ function renderCapelladaEditor(program,host){
   const refreshPreview=async(value=collect())=>{$(`capelladaPreviewContent-${program.id}`).innerHTML=renderCapelladaPreview(getPrograms().find(x=>x.id===program.id)||program,value);};
   $(`saveCapellada-${program.id}`).addEventListener('click',async()=>{const value=save();if(!pane.hidden){try{await refreshPreview(value)}catch(err){console.error(err);alert('El registro se guardó, pero no se pudo actualizar el visor.')}}alert('Registro de Capellada guardado para este lote.')});
   previewButton.addEventListener('click',async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent='Ver Excel';return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent='Ocultar Excel'}catch(err){console.error(err);alert('No se pudo generar el visor de Capellada. Revisa que la plantilla esté disponible.')}});
-  $(`downloadCapellada-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCapelladaWorkbook(program,value);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,'Capellada'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Capellada. Revisa la plantilla y vuelve a intentarlo.')}});
+  $(`downloadCapellada-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCapelladaWorkbook(program,value);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,'Capellada'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Capellada. Revisa la plantilla y vuelve a intentarlo.')}});
 }
 function renderCapelladaPreview(program,data){
   const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
@@ -893,7 +1029,7 @@ function renderCorreasEditor(program,host){
   const refreshPreview=async(value=collect())=>{$(`correasPreviewContent-${program.id}`).innerHTML=renderCorreasPreview(getPrograms().find(x=>x.id===program.id)||program,value);};
   $(`saveCorreas-${program.id}`).addEventListener('click',async()=>{const value=save();if(!pane.hidden){try{await refreshPreview(value)}catch(err){console.error(err);alert('El registro se guardó, pero no se pudo actualizar el visor.')}}alert('Registro de Correas guardado para este lote.')});
   previewButton.addEventListener('click',async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent='Ver Excel';return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent='Ocultar Excel'}catch(err){console.error(err);alert('No se pudo generar el visor de Correas. Revisa que la plantilla esté disponible.')}});
-  $(`downloadCorreas-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCorreasWorkbook(program,value);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,'Correas'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Correas. Revisa la plantilla y vuelve a intentarlo.')}});
+  $(`downloadCorreas-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCorreasWorkbook(program,value);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,'Correas'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Correas. Revisa la plantilla y vuelve a intentarlo.')}});
 }
 function renderCorreasPreview(program,data){
   const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
@@ -987,8 +1123,8 @@ function renderPlantaEditor(program,host){
   const refreshPreview=async(value=collect())=>{$(`plantaPreviewContent-${program.id}`).innerHTML=renderPlantaPreview(getPrograms().find(x=>x.id===program.id)||program,value)};
   $(`savePlanta-${program.id}`).addEventListener("click",()=>{save();alert("Registro de Planta guardado para este lote.")});
   previewButton.addEventListener("click",async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent="Ver Excel";return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent="Ocultar Excel"}catch(err){console.error(err);alert("No se pudo generar el visor de Planta.")}});
-  $(`downloadPlanta-${program.id}`).addEventListener("click",async()=>{const value=save();try{const wb=await buildPlantaWorkbook(program,value);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,"Planta"),{cellStyles:true})}catch(err){console.error(err);alert("No se pudo descargar el formato Planta. Revisa que la plantilla esté disponible.")}});
-  $(`downloadPlantaSizes-${program.id}`).addEventListener("click",()=>{const value=save();try{const wb=buildPlantaSizesWorkbook(program,value);if(!wb) return;XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,"Planta_por_tallas"),{cellStyles:true})}catch(err){console.error(err);alert("No se pudo descargar el resumen de Planta por tallas.")}});
+  $(`downloadPlanta-${program.id}`).addEventListener("click",async()=>{const value=save();try{const wb=await buildPlantaWorkbook(program,value);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,"Planta"),{cellStyles:true})}catch(err){console.error(err);alert("No se pudo descargar el formato Planta. Revisa que la plantilla esté disponible.")}});
+  $(`downloadPlantaSizes-${program.id}`).addEventListener("click",()=>{const value=save();try{const wb=buildPlantaSizesWorkbook(program,value);if(!wb) return;writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,"Planta_por_tallas"),{cellStyles:true})}catch(err){console.error(err);alert("No se pudo descargar el resumen de Planta por tallas.")}});
 }
 function renderPlantaPreview(program,data){
   const esc=escapeHtml,colors=(program.colors||[]).slice(0,5),sizes=data.sizeSelections||Array(12).fill("");
@@ -1188,7 +1324,7 @@ function renderPegueLineaEditor(program,host,format){
   const pane=$(`previewPane-${format}-${program.id}`),pb=$(`preview-${format}-${program.id}`);
   $(`save-${format}-${program.id}`).addEventListener("click",()=>{save();alert(`Registro de ${title} guardado para este lote.`)});
   pb.addEventListener("click",async()=>{if(!pane.hidden){pane.hidden=true;pb.textContent="Ver Excel";return}try{const v=save();$(`previewContent-${format}-${program.id}`).innerHTML=renderPegueLineaPreview(program,v,format);pane.hidden=false;pb.textContent="Ocultar Excel"}catch(e){console.error(e);alert(`No se pudo generar el visor de ${title}.`)}});
-  $(`download-${format}-${program.id}`).addEventListener("click",async()=>{const v=save();try{const wb=await buildPegueLineaWorkbook(program,v,format);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert(`No se pudo descargar el formato ${title}.`)}});
+  $(`download-${format}-${program.id}`).addEventListener("click",async()=>{const v=save();try{const wb=await buildPegueLineaWorkbook(program,v,format);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert(`No se pudo descargar el formato ${title}.`)}});
 }
 function renderPegueLineaPreview(program,data,format){
   const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),esc=escapeHtml,defs=data.defects||[],injected=data.injected||[];
@@ -1258,7 +1394,7 @@ async function downloadAllProductionFormats(program,button){
         XLSX.utils.book_append_sheet(combined,sourceSheet,sheetName);
       }
     }
-    XLSX.writeFile(combined,formatDownloadName(latest.reference,latest.lot,"Todos los formatos"),{cellStyles:true});
+    writeProductionExcel(combined,formatDownloadName(latest.reference,latest.lot,"Todos los formatos"),{cellStyles:true});
   }catch(error){
     console.error("Error al descargar todos los formatos:",error);
     alert(`No se pudo generar el Excel completo. ${error.message||"Verifica que los formatos y sus plantillas estén disponibles."}`);
@@ -1295,7 +1431,7 @@ function renderEmpaqueEditor(program,host,sourceFormat){
   $(`refresh-empaque-${id}`).addEventListener('click',()=>renderEmpaqueEditor(program,host,sourceFormat));
   const pane=$(`preview-empaque-pane-${id}`),previewButton=$(`preview-empaque-${id}`);
   previewButton.addEventListener('click',()=>{pane.hidden=!pane.hidden;previewButton.textContent=pane.hidden?'Ver Excel':'Ocultar Excel';if(!pane.hidden)$(`preview-empaque-content-${id}`).innerHTML=empaquePreviewHtml(program,sourceFormat)});
-  $(`download-empaque-${id}`).addEventListener('click',async()=>{try{const wb=await buildEmpaqueWorkbook(program,sourceFormat);XLSX.writeFile(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert('No se pudo descargar el formato de Empaque. Comprueba la plantilla.') }});
+  $(`download-empaque-${id}`).addEventListener('click',async()=>{try{const wb=await buildEmpaqueWorkbook(program,sourceFormat);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert('No se pudo descargar el formato de Empaque. Comprueba la plantilla.') }});
 }
 async function buildEmpaqueWorkbook(program,sourceFormat){
   const response=await fetch('templates/07_6_EMPAQUE.xlsx');if(!response.ok)throw Error('No se encontró la plantilla de Empaque');
@@ -1478,12 +1614,13 @@ async function downloadOperariosExcel(p){
   ws["!ref"]=`A1:${col(lastCol0)}${totalRow+1}`;
   ws["!cols"]=[{wch:7},{wch:13},{wch:12},{wch:18},{wch:22},...Array(sizes.length*3+3).fill({wch:11})];
   ws["!rows"]=[{hpt:26},{hpt:12},{hpt:24},{hpt:23},{hpt:21},...Array(entries.length).fill({hpt:22}),{hpt:24}];
-  XLSX.writeFile(wb,formatDownloadName(p.reference,p.lot,"Registro de Operarios"),{cellStyles:true});
+  writeProductionExcel(wb,formatDownloadName(p.reference,p.lot,"Registro de Operarios"),{cellStyles:true});
 }
 $("operariosBack").addEventListener("click",showHome);
 
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
 $("addFormatInput").addEventListener("change",event=>{
+  if (!isAdminUser()) { event.target.value=""; alert("Solo el administrador puede agregar o modificar Formatos Guía App."); return; }
   const file=event.target.files?.[0]; if(!file)return;
   if(!/\.(xlsx|xls)$/i.test(file.name)){alert("Selecciona un archivo Excel (.xlsx o .xls).");return;}
   const custom=getCustom();
@@ -1638,7 +1775,10 @@ function renderInventoryReferenceManager() {
     if (!rows.length) return "";
     return `<div class="inventory-manager-group"><strong>${inventoryEscape(group)}</strong>${rows.map(item=>`<div class="inventory-manager-row"><span>${inventoryEscape(item.reference)}</span><button type="button" class="inventory-remove-reference" data-remove-inventory="${inventoryEscape(item.id)}" aria-label="Retirar ${inventoryEscape(item.reference)}">Retirar</button></div>`).join("")}</div>`;
   }).join("") || '<p class="inventory-empty">No hay referencias activas.</p>';
-  box.querySelectorAll("[data-remove-inventory]").forEach(button => button.addEventListener("click", () => removeInventoryReference(button.dataset.removeInventory)));
+  box.querySelectorAll("[data-remove-inventory]").forEach(button => {
+    if (isInventoryOnlyUser()) button.hidden = true;
+    button.addEventListener("click", () => removeInventoryReference(button.dataset.removeInventory));
+  });
 }
 function refreshInventoryReferenceSelect() {
   const select = $("inventoryReferenceSelect");
@@ -1687,7 +1827,9 @@ function startInventory() {
   inventoryReady = false;
   setInventoryStatus("Conectando inventario compartido…");
   $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">Conectando con Firebase…</td></tr>';
-  seedInventoryIfEmpty().then(() => {
+  // La cuenta de inventario nunca inicializa ni crea referencias; solo consulta las existentes.
+  const prepareInventory = isInventoryOnlyUser() ? Promise.resolve() : seedInventoryIfEmpty();
+  prepareInventory.then(() => {
     inventoryUnsubscribe = onSnapshot(collection(db, INVENTORY_COLLECTION), snapshot => {
       inventoryItems = snapshot.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.active!==false);
       inventoryReady = true;
@@ -1706,6 +1848,7 @@ function startInventory() {
   });
 }
 async function removeInventoryReference(id) {
+  if (isInventoryOnlyUser()) { alert("Tu usuario no puede agregar, retirar ni administrar referencias."); return; }
   const item = inventoryItems.find(x=>x.id===id);
   if (!item) return;
   if (!confirm(`¿Retirar "${item.reference}" del grupo ${item.category}? Su historial de movimientos se conservará.`)) return;
@@ -1717,13 +1860,14 @@ async function removeInventoryReference(id) {
     console.error(error); alert("No se pudo retirar la referencia. Verifica los permisos de Firestore.");
   }
 }
-$("openReferencesButton").addEventListener("click", () => { $("newInventoryCategory").innerHTML=INVENTORY_GROUPS.map(x=>`<option value="${inventoryEscape(x)}">${inventoryEscape(x)}</option>`).join(""); renderInventoryReferenceManager(); openInventoryModal("referencesModal"); });
+$("openReferencesButton").addEventListener("click", () => { if (isInventoryOnlyUser()) return; $("newInventoryCategory").innerHTML=INVENTORY_GROUPS.map(x=>`<option value="${inventoryEscape(x)}">${inventoryEscape(x)}</option>`).join(""); renderInventoryReferenceManager(); openInventoryModal("referencesModal"); });
 $("openQuantityButton").addEventListener("click", () => { $("inventoryQuantityForm").reset(); refreshInventoryReferenceSelect(); updateInventoryCalculation(); openInventoryModal("quantityModal"); });
 $("downloadInventoryExcelButton").addEventListener("click", downloadInventoryExcel);
 document.querySelectorAll("[data-close-inventory-modal]").forEach(button=>button.addEventListener("click",()=>closeInventoryModal(button.dataset.closeInventoryModal)));
 document.querySelectorAll(".inventory-modal-backdrop").forEach(backdrop=>backdrop.addEventListener("click",event=>{if(event.target===backdrop)closeInventoryModal(backdrop.id)}));
 $("addInventoryReferenceForm").addEventListener("submit", async event => {
   event.preventDefault();
+  if (isInventoryOnlyUser()) { alert("Tu usuario no puede agregar ni administrar referencias."); return; }
   const category=$("newInventoryCategory").value;
   const reference=$("newInventoryReference").value.trim().replace(/\s+/g," ");
   if(!reference) return;

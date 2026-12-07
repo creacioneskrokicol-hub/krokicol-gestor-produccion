@@ -1,0 +1,64 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function admin() { return signedIn() && request.auth.uid == "K8NqFswOi2dxfovzQnZ4t7fKosL2"; }
+    function supervisor() { return signedIn() && request.auth.uid == "6ScLcSUflCa00BB99FLeRnMoBVl1"; }
+    function inventoryOnly() { return signedIn() && request.auth.uid == "JjDizJok57dmq1aMhJKiHt5lax72"; }
+    function productionOperator() { return admin() || supervisor(); }
+    function authorized() { return productionOperator() || inventoryOnly(); }
+
+    // Los tres perfiles pueden consultar la producción; solo administrador y supervisor escriben.
+    match /produccion_compartida/{documentId} {
+      allow read: if authorized();
+      allow create, update, delete: if productionOperator();
+    }
+
+    // Inventario: el usuario de inventarios solo actualiza existencias, no referencias.
+    match /inventario_cajas/{referenceId} {
+      allow read: if authorized();
+      allow create, delete: if productionOperator();
+      allow update: if productionOperator() || (
+        inventoryOnly() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["quantity", "updatedAt", "updatedBy"]) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(["quantity"]) &&
+        request.resource.data.quantity is int &&
+        request.resource.data.quantity >= 0 &&
+        request.resource.data.reference == resource.data.reference &&
+        request.resource.data.category == resource.data.category &&
+        request.resource.data.active == resource.data.active
+      );
+    }
+
+    match /inventario_cajas_movimientos/{movementId} {
+      allow read: if productionOperator();
+      allow create: if productionOperator() || (
+        inventoryOnly() &&
+        request.resource.data.keys().hasOnly(["referenceId", "reference", "category", "previous", "delta", "result", "type", "user", "createdAt"]) &&
+        request.resource.data.type in ["entrada", "salida"] &&
+        request.resource.data.previous is int &&
+        request.resource.data.delta is int &&
+        request.resource.data.delta != 0 &&
+        request.resource.data.result is int &&
+        request.resource.data.result >= 0 &&
+        request.resource.data.result == request.resource.data.previous + request.resource.data.delta &&
+        request.resource.data.user == request.auth.token.email
+      );
+      allow update, delete: if productionOperator();
+    }
+
+    match /inventario_cajas_meta/{metaId} {
+      allow read: if authorized();
+      allow create: if productionOperator() || (inventoryOnly() &&
+        request.resource.data.keys().hasOnly(["lastUser", "updatedAt"]) &&
+        request.resource.data.lastUser == request.auth.token.email);
+      allow update: if productionOperator() || (inventoryOnly() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastUser", "updatedAt"]) &&
+        request.resource.data.lastUser == request.auth.token.email);
+      allow delete: if productionOperator();
+    }
+
+    // Denegación por defecto: otras colecciones quedan reservadas al administrador.
+    match /{document=**} { allow read, write: if admin(); }
+  }
+}

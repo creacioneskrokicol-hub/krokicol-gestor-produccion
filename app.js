@@ -145,9 +145,25 @@ Storage.prototype.setItem = function(key, value) {
   const previous = productionWriteQueues.get(key) || Promise.resolve();
   const next = previous.catch(() => {}).then(() => runTransaction(db, async transaction => {
     const ref = doc(db, PRODUCTION_COLLECTION, key);
+    const programRef = doc(db, PRODUCTION_COLLECTION, "kroki_programaciones_v1");
     const current = await transaction.get(ref);
-    const mergedValue = mergeProductionPayloads(key, current.exists() ? current.data()?.value : null, String(value));
-    transaction.set(ref, { value: mergedValue, updatedAt: serverTimestamp(), updatedBy: auth.currentUser?.email || uid });
+    const programSnap = key === "kroki_programaciones_v1" ? current : await transaction.get(programRef);
+    const tombstones = new Set(programSnap.exists() && Array.isArray(programSnap.data()?.deletedLotIds) ? programSnap.data().deletedLotIds : []);
+    let mergedValue;
+    if (key === "kroki_programaciones_v1") {
+      const cloud = safeJsonArray(current.exists() ? current.data()?.value : null);
+      const local = safeJsonArray(String(value));
+      const localIds = new Set(local.map(item => item?.id).filter(Boolean));
+      // Una ausencia en el listado local se convierte en una marca de eliminación
+      // persistente para que otros dispositivos no restauren ese lote.
+      cloud.forEach(item => { if (item?.id && !localIds.has(item.id)) tombstones.add(item.id); });
+      const byId = new Map(cloud.filter(item => item?.id && !tombstones.has(item.id)).map(item => [item.id, item]));
+      local.forEach(item => { if (item?.id && !tombstones.has(item.id)) byId.set(item.id, item); });
+      mergedValue = JSON.stringify([...byId.values()]);
+    } else {
+      mergedValue = filterDeletedLots(mergeProductionPayloads(key, current.exists() ? current.data()?.value : null, String(value)), tombstones);
+    }
+    transaction.set(ref, { value: mergedValue, ...(key === "kroki_programaciones_v1" ? { deletedLotIds: [...tombstones] } : {}), updatedAt: serverTimestamp(), updatedBy: auth.currentUser?.email || uid });
   }));
   productionWriteQueues.set(key, next);
   next.then(() => setProductionSyncStatus("Sincronizado en todos los dispositivos", "success"))
@@ -156,6 +172,41 @@ Storage.prototype.setItem = function(key, value) {
       setProductionSyncStatus("No se pudo guardar en la nube. Revisa conexión y reglas de Firestore.", "error");
     });
 };
+
+function safeJsonArray(raw) { try { const value = JSON.parse(raw || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
+function filterDeletedLots(raw, tombstones) {
+  if (!tombstones?.size) return raw;
+  try {
+    const value = JSON.parse(raw);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      tombstones.forEach(id => { if (Object.prototype.hasOwnProperty.call(value, id)) delete value[id]; });
+      return JSON.stringify(value);
+    }
+  } catch (error) { console.warn("No se pudieron filtrar registros de lotes eliminados", error); }
+  return raw;
+}
+
+async function deleteLotFromCloud(lotId) {
+  const refs = PRODUCTION_KEYS.map(key => [key, doc(db, PRODUCTION_COLLECTION, key)]);
+  const programRef = doc(db, PRODUCTION_COLLECTION, "kroki_programaciones_v1");
+  await runTransaction(db, async transaction => {
+    const snapshots = new Map();
+    for (const [key, ref] of refs) snapshots.set(key, await transaction.get(ref));
+    const programSnap = snapshots.get("kroki_programaciones_v1");
+    const tombstones = new Set(programSnap?.exists() && Array.isArray(programSnap.data()?.deletedLotIds) ? programSnap.data().deletedLotIds : []);
+    tombstones.add(lotId);
+    for (const [key, ref] of refs) {
+      const snap = snapshots.get(key);
+      let value = snap?.exists() ? snap.data()?.value : null;
+      if (key === "kroki_programaciones_v1") {
+        value = JSON.stringify(safeJsonArray(value).filter(item => item?.id !== lotId));
+      } else if (typeof value === "string") {
+        value = filterDeletedLots(value, tombstones);
+      }
+      if (typeof value === "string") transaction.set(ref, { value, ...(key === "kroki_programaciones_v1" ? { deletedLotIds: [...tombstones] } : {}), updatedAt: serverTimestamp(), updatedBy: auth.currentUser?.email || "Usuario" });
+    }
+  });
+}
 
 function mergeProductionPayloads(key, cloudRaw, localRaw) {
   if (!cloudRaw) return localRaw;
@@ -290,21 +341,35 @@ function savePrograms(x){localStorage.setItem(PROGRAM_KEY,JSON.stringify(x))}
 function makeId(){return "lot_"+Date.now()+"_"+Math.random().toString(36).slice(2,8)}
 function showLotList(){$("programListView").hidden=false;$("programEditorView").hidden=true;renderLotList()}
 function renderLotList(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));$("lotList").innerHTML=lots.length?lots.map(x=>`<article class="lot-row"><div class="lot-name">${escapeHtml(x.reference||"Sin referencia")} - ${escapeHtml(x.lot||"Sin lote")}</div><div class="lot-row-actions"><span class="lot-status ${x.status==="finished"?"finished":"in-progress"}">${x.status==="finished"?"Terminado":"En proceso"}</span><button class="button small-button" data-edit-lot="${escapeHtml(x.id)}">${x.status==="finished"?"Ver":"Editar"}</button>${x.status==="finished"?`<button class="button small-button danger-button" type="button" data-delete-lot="${escapeHtml(x.id)}">Eliminar</button>`:""}</div></article>`).join(""):'<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Selecciona “Añadir programación” para crear el primero.</span></div>';document.querySelectorAll("[data-edit-lot]").forEach(b=>b.addEventListener("click",()=>openProgram(b.dataset.editLot)));document.querySelectorAll("[data-delete-lot]").forEach(b=>b.addEventListener("click",()=>deleteFinishedProgram(b.dataset.deleteLot)))}
-function deleteFinishedProgram(id){
+async function deleteFinishedProgram(id){
   const program=getPrograms().find(x=>x.id===id);
   if(!program||program.status!=="finished")return;
   const label=`${program.reference||"Sin referencia"} - ${program.lot||"Sin lote"}`;
   if(!confirm(`¿Eliminar definitivamente el lote ${label}?\n\nSe borrarán su programación, los registros de producción de todos sus formatos y los registros de operarios asociados. Esta acción no se puede deshacer.`))return;
-  savePrograms(getPrograms().filter(x=>x.id!==id));
-  // Todos los registros de producción se guardan indexados por el ID único del lote.
-  const dataKeys=["kroki_produccion_capellada_v1","kroki_produccion_correas_v1","kroki_produccion_planta_v1","kroki_produccion_pegue_v1","kroki_produccion_linea_v1","kroki_registros_operarios_v1","kroki_registros_operarios_drafts_v1"];
-  dataKeys.forEach(key=>{try{const data=JSON.parse(localStorage.getItem(key)||"{}");if(data&&typeof data==="object"&&!Array.isArray(data)&&Object.prototype.hasOwnProperty.call(data,id)){delete data[id];localStorage.setItem(key,JSON.stringify(data));}}catch(error){console.warn(`No se pudo limpiar ${key}`,error)}});
-  if(currentProgramId===id)currentProgramId=null;
-  if(typeof activeOperariosProgramId!=="undefined"&&activeOperariosProgramId===id){activeOperariosProgramId=null;if($("operariosDetail"))$("operariosDetail").hidden=true;}
-  if(typeof expandedProductionLotId!=="undefined"&&expandedProductionLotId===id)expandedProductionLotId=null;
-  renderLotList();
-  if(typeof renderProductionAreaLots==="function")renderProductionAreaLots();
-  if(typeof renderOperariosLots==="function")renderOperariosLots();
+  const button=document.querySelector(`[data-delete-lot="${CSS.escape(id)}"]`);
+  if(button){button.disabled=true;button.textContent="Eliminando…";}
+  try {
+    if(!auth.currentUser) throw new Error("Debes iniciar sesión para eliminar un lote compartido.");
+    await deleteLotFromCloud(id);
+    applyingCloudData=true;
+    try {
+      const remaining=getPrograms().filter(x=>x.id!==id);
+      nativeSetItem.call(localStorage,PROGRAM_KEY,JSON.stringify(remaining));
+      const dataKeys=["kroki_produccion_capellada_v1","kroki_produccion_correas_v1","kroki_produccion_planta_v1","kroki_produccion_pegue_v1","kroki_produccion_linea_v1","kroki_registros_operarios_v1","kroki_registros_operarios_drafts_v1"];
+      dataKeys.forEach(key=>{try{const data=JSON.parse(localStorage.getItem(key)||"{}");if(data&&typeof data==="object"&&!Array.isArray(data)&&Object.prototype.hasOwnProperty.call(data,id)){delete data[id];nativeSetItem.call(localStorage,key,JSON.stringify(data));}}catch(error){console.warn(`No se pudo limpiar ${key}`,error)}});
+    } finally { applyingCloudData=false; }
+    if(currentProgramId===id)currentProgramId=null;
+    if(typeof activeOperariosProgramId!=="undefined"&&activeOperariosProgramId===id){activeOperariosProgramId=null;if($("operariosDetail"))$("operariosDetail").hidden=true;}
+    if(typeof expandedProductionLotId!=="undefined"&&expandedProductionLotId===id)expandedProductionLotId=null;
+    renderLotList();
+    if(typeof renderProductionAreaLots==="function")renderProductionAreaLots();
+    if(typeof renderOperariosLots==="function")renderOperariosLots();
+    setProductionSyncStatus("Lote eliminado y sincronizado en todos los dispositivos", "success");
+  } catch(error) {
+    console.error("No se pudo eliminar el lote en Firebase:",error);
+    alert(`No se pudo eliminar el lote en Firebase. ${error?.code||error?.message||"Verifica la conexión e inténtalo de nuevo."}`);
+    if(button){button.disabled=false;button.textContent="Eliminar";}
+  }
 }
 function openProgram(id=null){
   currentProgramId=id;

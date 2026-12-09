@@ -496,3 +496,13 @@ body.modal-open{overflow:hidden}
 .material-inventory-table td:nth-child(n+4),.material-inventory-table tfoot th:nth-child(n+2){font-variant-numeric:tabular-nums;font-weight:800}
 #materialMeasureLabel[hidden],#materialCalculation[hidden]{display:none!important}
 @media(max-width:560px){.material-reference-fields{grid-template-columns:1fr}}
+
+/* Controles táctiles para sumar o restar existencias desde móvil. */
+.inventory-adjustment-field{display:flex;flex-direction:column;gap:9px;min-width:0}
+.inventory-adjustment-toggle{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.inventory-adjustment-option{min-height:44px;border:1px solid #d5e1dc;border-radius:10px;background:#f2f6f4;color:#29423b;font:inherit;font-weight:800;cursor:pointer;padding:9px 12px;touch-action:manipulation}
+.inventory-adjustment-option.is-active[data-inventory-sign="1"],.inventory-adjustment-option.is-active[data-material-sign="1"]{background:#e3f2e9;border-color:#76b895;color:#17643e}
+.inventory-adjustment-option.is-active[data-inventory-sign="-1"],.inventory-adjustment-option.is-active[data-material-sign="-1"]{background:#fff0ed;border-color:#e5a39a;color:#a83227}
+.inventory-adjustment-amount{display:flex;flex-direction:column;gap:6px}
+.inventory-adjustment-amount input{width:100%;min-width:0}
+@media(max-width:600px){.inventory-calculation{grid-template-columns:1fr!important}.inventory-adjustment-toggle{grid-template-columns:1fr 1fr}.inventory-adjustment-option{min-height:48px;font-size:14px}}

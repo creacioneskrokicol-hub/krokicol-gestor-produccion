@@ -1819,16 +1819,18 @@ function selectedInventoryItem() { return inventoryItems.find(x=>x.id===$("inven
 function updateInventoryCalculation() {
   const item = selectedInventoryItem();
   const current = item ? Number(item.quantity||0) : null;
-  const deltaText = $("inventoryDelta").value.trim();
-  const delta = deltaText === "" ? null : Number(deltaText);
+  const amountText = $("inventoryDelta").value.trim();
+  const amount = amountText === "" ? null : Number(amountText);
+  const sign = Number($("inventoryDeltaSign").value || 1);
+  const delta = amount === null ? null : Math.abs(amount) * sign;
   $("inventoryCurrentQuantity").textContent = current === null ? "—" : current.toLocaleString("es-CO");
   const result = current !== null && delta !== null && Number.isFinite(delta) ? current + delta : null;
   $("inventoryNewQuantity").textContent = result === null ? "—" : result.toLocaleString("es-CO");
-  const valid = !!item && delta !== null && Number.isInteger(delta) && delta !== 0 && result >= 0 && !inventoryBusy;
+  const valid = !!item && amount !== null && Number.isInteger(amount) && amount > 0 && result >= 0 && !inventoryBusy;
   $("saveInventoryQuantity").disabled = !valid;
   $("inventoryQuantityMessage").textContent = !item ? "Selecciona una referencia." :
-    deltaText === "" ? "Escribe una cantidad positiva para sumar o negativa para restar." :
-    !Number.isInteger(delta) || delta === 0 ? "La modificación debe ser un número entero distinto de cero." :
+    amountText === "" ? "Elige sumar o restar e indica la cantidad." :
+    !Number.isInteger(amount) || amount <= 0 ? "La cantidad debe ser un número entero mayor que cero." :
     result < 0 ? "La cantidad final no puede ser negativa." : "Revisa el resultado y pulsa Actualizar inventario.";
   $("inventoryQuantityMessage").classList.toggle("error", !!item && result !== null && result < 0);
 }
@@ -1906,13 +1908,24 @@ $("addInventoryReferenceForm").addEventListener("submit", async event => {
     $("newInventoryReference").value="";
   } catch(error) { console.error(error); alert("No se pudo agregar la referencia. Verifica los permisos de Firestore."); }
 });
-$("inventoryReferenceSelect").addEventListener("change",updateInventoryCalculation);
+function setInventoryAdjustmentSign(sign) {
+  $("inventoryDeltaSign").value = String(sign);
+  document.querySelectorAll("[data-inventory-sign]").forEach(button => {
+    const active = Number(button.dataset.inventorySign) === Number(sign);
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  updateInventoryCalculation();
+}
+document.querySelectorAll("[data-inventory-sign]").forEach(button => button.addEventListener("click", () => setInventoryAdjustmentSign(button.dataset.inventorySign)));
+$("inventoryReferenceSelect").addEventListener("change",()=>{$("inventoryDelta").value="";setInventoryAdjustmentSign(1);});
 $("inventoryDelta").addEventListener("input",updateInventoryCalculation);
 $("inventoryQuantityForm").addEventListener("submit",async event=>{
   event.preventDefault();
   const item=selectedInventoryItem();
-  const delta=Number($("inventoryDelta").value);
-  if(!item || !Number.isInteger(delta) || delta===0) return;
+  const amount=Number($("inventoryDelta").value);
+  const delta=amount * Number($("inventoryDeltaSign").value || 1);
+  if(!item || !Number.isInteger(amount) || amount<=0) return;
   inventoryBusy=true; updateInventoryCalculation();
   const movementRef=doc(collection(db,INVENTORY_MOVEMENTS));
   const ref=doc(db,INVENTORY_COLLECTION,item.id);
@@ -1930,6 +1943,7 @@ $("inventoryQuantityForm").addEventListener("submit",async event=>{
     });
     closeInventoryModal("quantityModal");
     $("inventoryQuantityForm").reset();
+    setInventoryAdjustmentSign(1);
   } catch(error) {
     console.error(error); alert(error.message||"No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");
   } finally {
@@ -2004,13 +2018,14 @@ function updateMaterialCalculation() {
   const showCalculation=!!item && !!measure;
   $("materialCalculation").hidden=!showCalculation;
   const current=showCalculation?Number(item[measure]||0):null;
-  const deltaText=$("materialDelta").value.trim(), delta=deltaText===""?null:Number(deltaText);
+  const amountText=$("materialDelta").value.trim(), amount=amountText===""?null:Number(amountText);
+  const sign=Number($("materialDeltaSign").value || 1), delta=amount===null?null:Math.abs(amount)*sign;
   $("materialCurrentQuantity").textContent=current===null?"—":current.toLocaleString("es-CO");
   const result=current!==null && delta!==null && Number.isFinite(delta)?current+delta:null;
   $("materialNewQuantity").textContent=result===null?"—":result.toLocaleString("es-CO");
-  const valid=showCalculation && delta!==null && Number.isInteger(delta) && delta!==0 && result>=0 && !materialBusy && materialReady;
+  const valid=showCalculation && amount!==null && Number.isInteger(amount) && amount>0 && result>=0 && !materialBusy && materialReady;
   $("saveMaterialQuantity").disabled=!valid;
-  $("materialQuantityMessage").textContent=!item?"Selecciona una referencia.":!measure?"Selecciona la medida que deseas modificar.":deltaText===""?"Escribe una cantidad positiva para sumar o negativa para restar.":!Number.isInteger(delta)||delta===0?"La modificación debe ser un número entero distinto de cero.":result<0?"La cantidad final no puede ser negativa.":"Revisa el resultado y pulsa Actualizar inventario.";
+  $("materialQuantityMessage").textContent=!item?"Selecciona una referencia.":!measure?"Selecciona la medida que deseas modificar.":amountText===""?"Elige sumar o restar e indica la cantidad.":!Number.isInteger(amount)||amount<=0?"La cantidad debe ser un número entero mayor que cero.":result<0?"La cantidad final no puede ser negativa.":"Revisa el resultado y pulsa Actualizar inventario.";
   $("materialQuantityMessage").classList.toggle("error",!!showCalculation && result!==null && result<0);
 }
 async function removeMaterialReference(id) {
@@ -2078,12 +2093,22 @@ $("addMaterialReferenceForm").addEventListener("submit",async event=>{
     event.target.reset();["newMaterialL175","newMaterialS145","newMaterialL19","newMaterialS15"].forEach(id=>$(id).value="0");
   }catch(error){console.error(error);alert("No se pudo agregar la referencia. Verifica los permisos de Firestore.");}
 });
-$("materialReferenceSelect").addEventListener("change",()=>{$("materialMeasureSelect").value="";$("materialDelta").value="";updateMaterialCalculation();});
-$("materialMeasureSelect").addEventListener("change",()=>{$("materialDelta").value="";updateMaterialCalculation();});
+function setMaterialAdjustmentSign(sign) {
+  $("materialDeltaSign").value=String(sign);
+  document.querySelectorAll("[data-material-sign]").forEach(button=>{
+    const active=Number(button.dataset.materialSign)===Number(sign);
+    button.classList.toggle("is-active",active);
+    button.setAttribute("aria-pressed",String(active));
+  });
+  updateMaterialCalculation();
+}
+document.querySelectorAll("[data-material-sign]").forEach(button=>button.addEventListener("click",()=>setMaterialAdjustmentSign(button.dataset.materialSign)));
+$("materialReferenceSelect").addEventListener("change",()=>{$("materialMeasureSelect").value="";$("materialDelta").value="";setMaterialAdjustmentSign(1);});
+$("materialMeasureSelect").addEventListener("change",()=>{$("materialDelta").value="";setMaterialAdjustmentSign(1);});
 $("materialDelta").addEventListener("input",updateMaterialCalculation);
 $("materialQuantityForm").addEventListener("submit",async event=>{
-  event.preventDefault();const item=selectedMaterialItem(),measure=$("materialMeasureSelect").value,delta=Number($("materialDelta").value);
-  if(!item||!MATERIAL_MEASURES.some(m=>m.key===measure)||!Number.isInteger(delta)||delta===0)return;
+  event.preventDefault();const item=selectedMaterialItem(),measure=$("materialMeasureSelect").value,amount=Number($("materialDelta").value),delta=amount*Number($("materialDeltaSign").value||1);
+  if(!item||!MATERIAL_MEASURES.some(m=>m.key===measure)||!Number.isInteger(amount)||amount<=0)return;
   materialBusy=true;updateMaterialCalculation();
   const movementRef=doc(collection(db,MATERIAL_MOVEMENTS)),ref=doc(db,MATERIAL_COLLECTION,item.id),meta=doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID);
   try{
@@ -2094,7 +2119,7 @@ $("materialQuantityForm").addEventListener("submit",async event=>{
       transaction.set(movementRef,{referenceId:item.id,color:item.color,reference:item.reference,measure,measureLabel:MATERIAL_MEASURES.find(m=>m.key===measure).label,previous,delta,result:next,type:delta>0?"entrada":"salida",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
       transaction.set(meta,{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
     });
-    closeInventoryModal("materialQuantityModal");$("materialQuantityForm").reset();
+    closeInventoryModal("materialQuantityModal");$("materialQuantityForm").reset();setMaterialAdjustmentSign(1);
   }catch(error){console.error(error);alert(error.message||"No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");}
   finally{materialBusy=false;updateMaterialCalculation();}
 });

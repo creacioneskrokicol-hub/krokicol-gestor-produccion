@@ -69,6 +69,8 @@ function applyUserPermissions(user) {
   document.querySelectorAll(".backup-panel").forEach(section => { section.hidden = false; });
   const referencesButton = $("openReferencesButton");
   if (referencesButton) referencesButton.hidden = inventoryOnly;
+  const materialReferencesButton = $("openMaterialReferencesButton");
+  if (materialReferencesButton) materialReferencesButton.hidden = inventoryOnly;
   const intro = document.querySelector(".home-intro .muted");
   if (intro) intro.textContent = inventoryOnly
     ? "Puedes consultar todas las secciones. Solo puedes actualizar las existencias del inventario."
@@ -83,7 +85,7 @@ function applyInventoryReadOnlyUI() {
   if (!isInventoryOnlyUser()) return;
   const hide = selector => document.querySelectorAll(selector).forEach(el => { el.hidden = true; });
   // Inventarios puede navegar y consultar, pero no ejecutar acciones de producción.
-  hide("#newProgramButton, #saveProgramButton, #finishProgramButton, #openFormatPicker, #addColorRow, #importProductionBackup, #exportProductionBackup, #addFormatInput, .upload-button, .remove-format, #openReferencesButton, #clearOperariosEntries, #addOperarioEntry, #clearOperarioForm, #downloadOperariosExcel, #downloadFromPreview, [data-delete-lot], [data-delete-operario], [data-remove-color], [data-remove-inventory], .backup-panel");
+  hide("#newProgramButton, #saveProgramButton, #finishProgramButton, #openFormatPicker, #addColorRow, #importProductionBackup, #exportProductionBackup, #addFormatInput, .upload-button, .remove-format, #openReferencesButton, #openMaterialReferencesButton, #clearOperariosEntries, #addOperarioEntry, #clearOperarioForm, #downloadOperariosExcel, #downloadFromPreview, [data-delete-lot], [data-delete-operario], [data-remove-color], [data-remove-inventory], .backup-panel");
 
   const readOnlyRoots = ["#programacionView", "#operariosView", "#areasView", "#sectionView", "#formatsView", "#blankFormatsView"];
   readOnlyRoots.forEach(rootSelector => {
@@ -124,7 +126,7 @@ function applyInventoryReadOnlyUI() {
 document.addEventListener("click", event => {
   if (!isInventoryOnlyUser()) return;
   const target = event.target.closest("a[download], #exportProductionBackup, #importProductionBackup, #addOperarioEntry, #clearOperarioForm, #clearOperariosEntries, #downloadOperariosExcel, #downloadFromPreview, [id^='download-'], [id^='downloadCapellada'], [id^='downloadCorreas'], [id^='downloadPlanta']");
-  if (target && !target.closest("#inventoryView")) {
+  if (target && !target.closest("#inventoryView, #materialInventoryView")) {
     event.preventDefault();
     event.stopImmediatePropagation();
     alert("Tu perfil solo puede descargar el Excel de Inventario.");
@@ -213,9 +215,10 @@ function showHome() {
   $("formatsView").hidden = true;
   $("programacionView").hidden = true;
   $("inventoryView").hidden = true;
+  $("materialInventoryView").hidden = true;
   $("blankFormatsView").hidden = true;
 }
-function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","blankFormatsView","operariosView","areasView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
+function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","areasView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
 function openSection(key, addHistory = true) {
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
@@ -225,7 +228,8 @@ function openSection(key, addHistory = true) {
   if (key === "formatos") { hideMainViews(); $("formatsView").hidden = false; renderFormats(); return; }
   if (key === "formatos-blanco") { hideMainViews(); $("blankFormatsView").hidden = false; resetBlankFormats(); return; }
   if (key === "programacion") { $("homeScreen").hidden = true; $("sectionView").hidden = true; $("formatsView").hidden = true; $("programacionView").hidden = false; $("inventoryView").hidden = true; showLotList(); return; }
-  if (key === "inventario") { $("homeScreen").hidden = true; $("sectionView").hidden = true; $("formatsView").hidden = true; $("programacionView").hidden = true; $("inventoryView").hidden = false; startInventory(); return; }
+  if (key === "inventario") { hideMainViews(); $("inventoryView").hidden = false; startInventory(); return; }
+  if (key === "inventario-material") { hideMainViews(); $("materialInventoryView").hidden = false; startMaterialInventory(); return; }
   const section = sections[key]; if (!section) return;
   $("sectionTitle").textContent = section.title; $("sectionDescription").textContent = section.description;
   $("homeScreen").hidden = true; $("sectionView").hidden = false; $("formatsView").hidden = true; $("programacionView").hidden = true;
@@ -1281,7 +1285,8 @@ function applyPegueLineaStyles(ws){
   ws["!rows"]=[{hpt:32},{hpt:27},{hpt:27},{hpt:8},...Array(20).fill({hpt:24} )];
 }
 
-// PEGUE Y LINEA: tallas y colores de la programación; inyectadas y averiados manuales e independientes.
+// PEGUE Y LINEA: las inyectadas se consolidan automáticamente desde Planta;
+// averiados y buenos se capturan manualmente, de forma independiente.
 const PEGUE_LINEA_KEYS={pegue:"kroki_produccion_pegue_v1",linea:"kroki_produccion_linea_v1"};
 function getPegueLineaData(format){try{return JSON.parse(localStorage.getItem(PEGUE_LINEA_KEYS[format])||"{}")}catch{return {}}}
 function savePegueLineaData(format,data){localStorage.setItem(PEGUE_LINEA_KEYS[format],JSON.stringify(data))}
@@ -1291,47 +1296,55 @@ function pegueLineaSource(program){
   unique.sort((a,b)=>{const na=parseFloat(a),nb=parseFloat(b);return Number.isFinite(na)&&Number.isFinite(nb)?na-nb:a.localeCompare(b,"es",{numeric:true})});
   return {sizes:unique.slice(0,6),names};
 }
+// Planta permite seleccionar la misma talla en varias estaciones. Aquí se suman
+// todas sus cantidades por color y talla, mostrando cada talla una sola vez.
+function pegueLineaInjectedFromPlanta(program,source=pegueLineaSource(program)){
+  const plant=getPlantaData()[program.id]||{},selections=plant.sizeSelections||[],totals=plant.totals||[];
+  return source.names.map((_,i)=>source.sizes.map(size=>selections.reduce((sum,selected,slot)=>{
+    if(String(selected)===String(size)) return sum+(Number(totals[i]?.[slot])||0);
+    return sum;
+  },0)));
+}
 function pegueLineaDefaults(program,format){
   const saved=getPegueLineaData(format)[program.id]||{},source=pegueLineaSource(program);
   const matrix=key=>source.names.map((_,i)=>source.sizes.map((_,j)=>saved[key]?.[i]?.[j]??""));
-  return {startDate:saved.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??"",endShift:saved.endShift??"",injected:matrix("injected"),defects:matrix("defects"),savedAt:saved.savedAt||null};
+  return {startDate:saved.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??"",endShift:saved.endShift??"",injected:pegueLineaInjectedFromPlanta(program,source),defects:matrix("defects"),goods:matrix("goods"),savedAt:saved.savedAt||null};
 }
 function renderPegueLineaEditor(program,host,format){
   const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),state=pegueLineaDefaults(program,format),esc=escapeHtml;
   const colorRows=source.names.map((c,i)=>{
-    const inj=state.injected[i]||[],def=state.defects[i]||[];
+    const inj=state.injected[i]||[],def=state.defects[i]||[],good=state.goods[i]||[];
     const sum=row=>row.reduce((a,b)=>a+(Number(b)||0),0);
     return `<tr class="pl-row pl-program-row"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td class="pl-program">${esc(c.programming??"")}</td>`).join("")}<td class="pl-na">N/A</td></tr>
-    <tr class="pl-injected-row"><th>Inyectadas</th>${source.sizes.map((_,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-injected="${i}" data-pl-size="${j}" value="${esc(inj[j]??"")}"></td>`).join("")}<td data-pl-injected-total="${i}">${sum(inj).toLocaleString("es-CO")}</td></tr>
+    <tr class="pl-injected-row"><th>Inyectadas</th>${source.sizes.map((_,j)=>`<td data-pl-injected="${i}" data-pl-size="${j}">${(Number(inj[j])||0).toLocaleString("es-CO")}</td>`).join("")}<td data-pl-injected-total="${i}">${sum(inj).toLocaleString("es-CO")}</td></tr>
     <tr class="pl-defect-row"><th>Averiados</th>${source.sizes.map((_,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-defect="${i}" data-pl-size="${j}" value="${esc(def[j]??"")}"></td>`).join("")}<td data-pl-defect-total="${i}">${sum(def).toLocaleString("es-CO")}</td></tr>
-    <tr class="pl-good-row"><th>BUENOS</th>${source.sizes.map((_,j)=>`<td data-pl-good="${i}-${j}">0</td>`).join("")}<td data-pl-good-total="${i}">0</td></tr>`;
+    <tr class="pl-good-row"><th>BUENOS</th>${source.sizes.map((_,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-good="${i}" data-pl-size="${j}" value="${esc(good[j]??"")}"></td>`).join("")}<td data-pl-good-total="${i}">${sum(good).toLocaleString("es-CO")}</td></tr>`;
   }).join("");
   host.innerHTML=`<div class="capellada-editor pl-editor">
     <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>${title}</h3><p class="muted">${esc(program.reference)} · Lote ${esc(program.lot)}</p></div><span class="capellada-save-state" id="${format}SaveState-${esc(program.id)}">${state.savedAt?"Guardado":"Sin guardar"}</span></div>
     ${source.names.length>5||source.sizes.length>6?'<p class="capellada-warning">La plantilla admite hasta 5 colores y 6 tallas; se mostrarán los primeros espacios disponibles.</p>':""}
     <div class="capellada-meta-grid"><label>Fecha de inicio<input type="date" id="${format}-start-date-${esc(program.id)}" value="${esc(state.startDate)}"></label><label>Turno<input type="text" id="${format}-start-shift-${esc(program.id)}" value="${esc(state.startShift)}" placeholder="Ej. Mañana"></label><label>Fecha de finalización<input type="date" id="${format}-end-date-${esc(program.id)}" value="${esc(state.endDate)}"></label><label>Turno<input type="text" id="${format}-end-shift-${esc(program.id)}" value="${esc(state.endShift)}" placeholder="Ej. Tarde"></label></div>
-    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>Las tallas, colores y programación vienen de la referencia. Registra manualmente las inyectadas y los averiados; los buenos y totales se calculan automáticamente.</span></div></div>
+    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>Las inyectadas se recuperan automáticamente de Planta. Averiados y buenos se registran manualmente y de forma independiente.</span></div></div>
     <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table pl-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${source.sizes.map(s=>`<th>${esc(s)}</th>`).join("")}<th>TOTAL</th></tr></thead><tbody>${colorRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${source.sizes.map((_,j)=>`<td data-pl-size-total="${j}">0</td>`).join("")}<td data-pl-grand-total>0</td></tr></tfoot></table></div>
     <div class="capellada-actions"><button class="button primary" type="button" id="save-${format}-${esc(program.id)}">Guardar registro</button><button class="button secondary" type="button" id="preview-${format}-${esc(program.id)}">Ver Excel</button><button class="button secondary" type="button" id="download-${format}-${esc(program.id)}">↓ Descargar ${title} (.xlsx)</button></div>
     <div class="capellada-preview" id="previewPane-${format}-${esc(program.id)}" hidden><div class="capellada-preview-heading"><strong>Visor del formato Excel</strong><span>Vista previa del registro actual</span></div><div class="preview-sheet-wrap" id="previewContent-${format}-${esc(program.id)}"></div></div>
   </div>`;
   const readMatrix=key=>source.names.map((_,i)=>source.sizes.map((_,j)=>host.querySelector(`[data-pl-${key}="${i}"][data-pl-size="${j}"]`)?.value??""));
-  const collect=()=>({startDate:$(`${format}-start-date-${program.id}`).value,startShift:$(`${format}-start-shift-${program.id}`).value.trim(),endDate:$(`${format}-end-date-${program.id}`).value,endShift:$(`${format}-end-shift-${program.id}`).value.trim(),injected:readMatrix("injected"),defects:readMatrix("defect"),savedAt:new Date().toISOString()});
+  const collect=()=>({startDate:$(`${format}-start-date-${program.id}`).value,startShift:$(`${format}-start-shift-${program.id}`).value.trim(),endDate:$(`${format}-end-date-${program.id}`).value,endShift:$(`${format}-end-shift-${program.id}`).value.trim(),injected:pegueLineaInjectedFromPlanta(program,source),defects:readMatrix("defect"),goods:readMatrix("good"),savedAt:new Date().toISOString()});
   const update=()=>{
-    const injected=readMatrix("injected").map(row=>row.map(v=>Number(v)||0));
+    const injected=pegueLineaInjectedFromPlanta(program,source).map(row=>row.map(v=>Number(v)||0));
     const defects=readMatrix("defect").map(row=>row.map(v=>Number(v)||0));
-    const goods=injected.map((row,i)=>row.map((v,j)=>Math.max(0,v-defects[i][j])));
+    const goods=readMatrix("good").map(row=>row.map(v=>Number(v)||0));
     source.names.forEach((_,i)=>{
       const total=row=>row.reduce((a,b)=>a+b,0);
       host.querySelector(`[data-pl-injected-total="${i}"]`).textContent=total(injected[i]).toLocaleString("es-CO");
       host.querySelector(`[data-pl-defect-total="${i}"]`).textContent=total(defects[i]).toLocaleString("es-CO");
       host.querySelector(`[data-pl-good-total="${i}"]`).textContent=total(goods[i]).toLocaleString("es-CO");
-      goods[i].forEach((v,j)=>host.querySelector(`[data-pl-good="${i}-${j}"]`).textContent=v.toLocaleString("es-CO"));
     });
     source.sizes.forEach((_,j)=>host.querySelector(`[data-pl-size-total="${j}"]`).textContent=goods.reduce((a,row)=>a+(row[j]||0),0).toLocaleString("es-CO"));
     host.querySelector("[data-pl-grand-total]").textContent=goods.flat().reduce((a,b)=>a+b,0).toLocaleString("es-CO");
   };
-  host.querySelectorAll("[data-pl-injected],[data-pl-defect]").forEach(el=>el.addEventListener("input",()=>{update();const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Sin guardar"}));update();
+  host.querySelectorAll("[data-pl-defect],[data-pl-good]").forEach(el=>el.addEventListener("input",()=>{update();const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Sin guardar"}));update();
   const save=()=>{const all=getPegueLineaData(format),v=collect();all[program.id]=v;savePegueLineaData(format,all);const b=$(`${format}SaveState-${program.id}`);if(b)b.textContent="Guardado automáticamente";return v};
   bindProductionAutosave(host,save,`${format}SaveState-${program.id}`);
   const pane=$(`previewPane-${format}-${program.id}`),pb=$(`preview-${format}-${program.id}`);
@@ -1340,27 +1353,27 @@ function renderPegueLineaEditor(program,host,format){
   $(`download-${format}-${program.id}`).addEventListener("click",async()=>{const v=save();try{const wb=await buildPegueLineaWorkbook(program,v,format);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,title),{cellStyles:true})}catch(e){console.error(e);alert(`No se pudo descargar el formato ${title}.`)}});
 }
 function renderPegueLineaPreview(program,data,format){
-  const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),esc=escapeHtml,defs=data.defects||[],injected=data.injected||[];
-  const rows=source.names.map((c,i)=>{const inj=source.sizes.map((_,j)=>Number(injected[i]?.[j])||0),bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,v-bad[j])),sum=a=>a.reduce((x,y)=>x+(Number(y)||0),0);return `<tr class="pl-preview-program"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td>${esc(c.programming??"")}</td>`).join("")}<td class="na">N/A</td></tr><tr><th>Inyectadas</th>${inj.map(v=>`<td>${v}</td>`).join("")}<td>${sum(inj)}</td></tr><tr><th>Averiados</th>${bad.map(v=>`<td>${v||""}</td>`).join("")}<td>${sum(bad)}</td></tr><tr><th>BUENOS</th>${good.map(v=>`<td>${v}</td>`).join("")}<td class="sum">${sum(good)}</td></tr>`}).join("");
-  const bySize=source.sizes.map((_,j)=>source.names.reduce((s,_,i)=>s+Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0));
+  const title=format==="pegue"?"PEGUE":"LÍNEA",source=pegueLineaSource(program),esc=escapeHtml,defs=data.defects||[],injected=data.injected||[],goods=data.goods||[];
+  const rows=source.names.map((c,i)=>{const inj=source.sizes.map((_,j)=>Number(injected[i]?.[j])||0),bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=source.sizes.map((_,j)=>Number(goods[i]?.[j])||0),sum=a=>a.reduce((x,y)=>x+(Number(y)||0),0);return `<tr class="pl-preview-program"><th rowspan="4">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${source.sizes.map(()=>`<td>${esc(c.programming??"")}</td>`).join("")}<td class="na">N/A</td></tr><tr><th>Inyectadas</th>${inj.map(v=>`<td>${v}</td>`).join("")}<td>${sum(inj)}</td></tr><tr><th>Averiados</th>${bad.map(v=>`<td>${v||""}</td>`).join("")}<td>${sum(bad)}</td></tr><tr><th>BUENOS</th>${good.map(v=>`<td>${v}</td>`).join("")}<td class="sum">${sum(good)}</td></tr>`}).join("");
+  const bySize=source.sizes.map((_,j)=>source.names.reduce((sum,_,i)=>sum+(Number(goods[i]?.[j])||0),0));
   return `<div class="cap-prev-sheet pl-preview-sheet"><h3>${title} - ${esc(program.reference)} - ${esc(program.lot)}</h3><div class="cap-prev-meta"><span>FECHA DE INICIO: ${esc(data.startDate||"")}</span><span>TURNO: ${esc(data.startShift||"")}</span><span>FECHA DE FINALIZACIÓN: ${esc(data.endDate||"")}</span><span>TURNO: ${esc(data.endShift||"")}</span></div><table><thead><tr><th>COLOR</th><th>CONCEPTO</th>${source.sizes.map(s=>`<th>${esc(s)}</th>`).join("")}<th>TOTAL</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLAS</th>${bySize.map(v=>`<td>${v}</td>`).join("")}<td>${bySize.reduce((a,b)=>a+b,0)}</td></tr></tfoot></table></div>`;
 }
 async function buildPegueLineaWorkbook(program,data,format){
   const title=format==="pegue"?"PEGUE":"LÍNEA",path=format==="pegue"?"templates/05_4_PEGUE_1.xlsx":"templates/06_5_L_NEA.xlsx";
   const response=await fetch(path);if(!response.ok)throw Error("No se encontró la plantilla");
   const wb=XLSX.read(await response.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets[wb.SheetNames[0]],put=(cell,value)=>setCell(ws,cell,value),clear=cell=>put(cell,"");
-  const source=pegueLineaSource(program),defs=data.defects||[],injected=data.injected||[],cols=["C","E","G","I","K","M"];
+  const source=pegueLineaSource(program),defs=data.defects||[],injected=data.injected||[],goods=data.goods||[],cols=["C","E","G","I","K","M"];
   put("A1",`${title} - ${program.reference} - ${program.lot}`);put("A2",`FECHA DE INICIO: ${data.startDate||""}`);put("D2",`TURNO: ${data.startShift||""}`);put("G2",`FECHA DE FINALIZACIÓN: ${data.endDate||""}`);put("J2",`TURNO: ${data.endShift||""}`);
   for(let j=0;j<6;j++)put(`${cols[j]}3`,source.sizes[j]||`TALLA ${j+1}`);
   for(let i=0;i<5;i++){
-    const r=5+i*4,c=source.names[i],inj=source.sizes.map((_,j)=>Number(injected[i]?.[j])||0),bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=inj.map((v,j)=>Math.max(0,v-bad[j]));
+    const r=5+i*4,c=source.names[i],inj=source.sizes.map((_,j)=>Number(injected[i]?.[j])||0),bad=source.sizes.map((_,j)=>Number(defs[i]?.[j])||0),good=source.sizes.map((_,j)=>Number(goods[i]?.[j])||0);
     if(c){put(`A${r}`,c.name||`COLOR ${i+1}`);put(`B${r}`,"PROGRAMACIÓN");put(`O${r}`,"N/A");put(`B${r+1}`,"Inyectadas");put(`B${r+2}`,"Averiados");put(`B${r+3}`,"BUENOS");
       for(let j=0;j<6;j++){const col=cols[j];[inj[j],bad[j],good[j]].forEach((v,k)=>{if(j<source.sizes.length)put(`${col}${r+1+k}`,v);else clear(`${col}${r+1+k}`)});if(j<source.sizes.length)put(`${col}${r}`,Number(c.programming)||0);else clear(`${col}${r}`)}
       put(`O${r+1}`,inj.reduce((a,b)=>a+b,0));put(`O${r+2}`,bad.reduce((a,b)=>a+b,0));put(`O${r+3}`,good.reduce((a,b)=>a+b,0));
     }else{for(let rr=r;rr<r+4;rr++)for(const col of ["A","B",...cols,"O"])clear(`${col}${rr}`)}
   }
-  for(let j=0;j<6;j++){const col=cols[j];put(`${col}25`,source.names.reduce((sum,_,i)=>sum+Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0))}
-  put("O25",source.names.reduce((sum,_,i)=>sum+source.sizes.reduce((s,_,j)=>s+Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0)),0),0));
+  for(let j=0;j<6;j++){const col=cols[j];put(`${col}25`,source.names.reduce((sum,_,i)=>sum+(Number(goods[i]?.[j])||0),0))}
+  put("O25",source.names.reduce((sum,_,i)=>sum+source.sizes.reduce((subtotal,_,j)=>subtotal+(Number(goods[i]?.[j])||0),0),0));
   applyPegueLineaStyles(ws);ws["!ref"]="A1:P25";ws["!printArea"]="A1:P25";return wb;
 }
 
@@ -1418,8 +1431,8 @@ async function downloadAllProductionFormats(program,button){
 
 // EMPAQUE: recibe exclusivamente los BUENOS del formato de Pegue o Línea seleccionado.
 function empaqueSource(program,sourceFormat){
-  const source=pegueLineaSource(program),saved=getPegueLineaData(sourceFormat)[program.id]||{},defs=saved.defects||[],injected=saved.injected||[];
-  const goods=source.names.map((_,i)=>source.sizes.map((_,j)=>Math.max(0,(Number(injected[i]?.[j])||0)-(Number(defs[i]?.[j])||0))));
+  const source=pegueLineaSource(program),saved=getPegueLineaData(sourceFormat)[program.id]||{};
+  const goods=source.names.map((_,i)=>source.sizes.map((_,j)=>Number(saved.goods?.[i]?.[j])||0));
   return {...source,goods,sourceSaved:!!saved.savedAt};
 }
 function empaqueTitle(sourceFormat){return sourceFormat==='pegue'?'EMPAQUE DE PEGUE':'EMPAQUE DE LÍNEA'}
@@ -1925,6 +1938,166 @@ $("inventoryQuantityForm").addEventListener("submit",async event=>{
 });
 $("inventoryBack").addEventListener("click",showHome);
 
+
+// INVENTARIO DE MATERIAL: colección y movimientos independientes del inventario de cajas.
+const MATERIAL_COLLECTION = "inventario_material";
+const MATERIAL_MOVEMENTS = "inventario_material_movimientos";
+const MATERIAL_META_COLLECTION = "inventario_material_meta";
+const MATERIAL_META_ID = "estado";
+const MATERIAL_MEASURES = [
+  {key:"l175",label:"L 1.75"}, {key:"s145",label:"S 1.45"},
+  {key:"l19",label:"L 1.9"}, {key:"s15",label:"S 1.5"}
+];
+let materialItems = [];
+let materialUnsubscribe = null;
+let materialMetaUnsubscribe = null;
+let materialReady = false;
+let materialBusy = false;
+function materialDate(value) {
+  if (!value) return "—";
+  const date = value.toDate ? value.toDate() : new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("es-CO", {dateStyle:"short",timeStyle:"short"});
+}
+function setMaterialStatus(message, type="") {
+  const el = $("materialSyncStatus"); if (!el) return;
+  el.innerHTML = `<span class="sync-dot"></span> ${inventoryEscape(message)}`;
+  el.className = `inventory-sync ${type}`;
+}
+function renderMaterialMeta(data={}) {
+  $("materialLastUser").textContent = data.lastUser || "Sin movimientos registrados";
+  $("materialLastDate").textContent = materialDate(data.updatedAt);
+}
+function sortedMaterialItems() {
+  return materialItems.filter(x=>x.active!==false).sort((a,b)=>a.color.localeCompare(b.color,"es") || a.reference.localeCompare(b.reference,"es"));
+}
+function renderMaterialTable() {
+  const items=sortedMaterialItems(), body=$("materialTableBody");
+  if (!items.length) body.innerHTML='<tr><td colspan="7" class="inventory-empty">Aún no hay referencias registradas. Usa “Modificar referencias” para agregar la primera.</td></tr>';
+  else body.innerHTML=items.map((item,index)=>`<tr><td>${index+1}</td><td>${inventoryEscape(item.color)}</td><td>${inventoryEscape(item.reference)}</td>${MATERIAL_MEASURES.map(m=>`<td class="inventory-quantity">${Number(item[m.key]||0).toLocaleString("es-CO")}</td>`).join("")}</tr>`).join("");
+  MATERIAL_MEASURES.forEach(m=>{
+    const total=items.reduce((sum,item)=>sum+Number(item[m.key]||0),0);
+    $(`materialTotal${m.key.toUpperCase()}`).textContent=total.toLocaleString("es-CO");
+  });
+}
+function renderMaterialReferenceManager() {
+  const active=sortedMaterialItems();
+  $("materialReferenceCount").textContent=`${active.length} referencias`;
+  const groups=[...new Set(active.map(x=>x.color))];
+  $("materialReferenceManager").innerHTML=groups.map(color=>`<div class="inventory-manager-group"><strong>${inventoryEscape(color)}</strong>${active.filter(x=>x.color===color).map(item=>`<div class="inventory-manager-row"><span>${inventoryEscape(item.reference)}</span><button type="button" class="inventory-remove-reference" data-remove-material="${inventoryEscape(item.id)}">Retirar</button></div>`).join("")}</div>`).join("") || '<p class="inventory-empty">No hay referencias activas.</p>';
+  $("materialReferenceManager").querySelectorAll("[data-remove-material]").forEach(button=>{
+    if(isInventoryOnlyUser()) button.hidden=true;
+    button.addEventListener("click",()=>removeMaterialReference(button.dataset.removeMaterial));
+  });
+}
+function refreshMaterialReferenceSelect() {
+  const select=$("materialReferenceSelect"), current=select.value;
+  const active=sortedMaterialItems();
+  select.innerHTML='<option value="">Selecciona una referencia</option>'+active.map(item=>`<option value="${inventoryEscape(item.id)}">${inventoryEscape(item.color)} · ${inventoryEscape(item.reference)}</option>`).join("");
+  if(active.some(x=>x.id===current)) select.value=current;
+  updateMaterialCalculation();
+}
+function selectedMaterialItem() { return materialItems.find(x=>x.id===$("materialReferenceSelect").value && x.active!==false); }
+function updateMaterialCalculation() {
+  const item=selectedMaterialItem(), measure=$("materialMeasureSelect").value;
+  const showMeasure=!!item;
+  $("materialMeasureLabel").hidden=!showMeasure;
+  const showCalculation=!!item && !!measure;
+  $("materialCalculation").hidden=!showCalculation;
+  const current=showCalculation?Number(item[measure]||0):null;
+  const deltaText=$("materialDelta").value.trim(), delta=deltaText===""?null:Number(deltaText);
+  $("materialCurrentQuantity").textContent=current===null?"—":current.toLocaleString("es-CO");
+  const result=current!==null && delta!==null && Number.isFinite(delta)?current+delta:null;
+  $("materialNewQuantity").textContent=result===null?"—":result.toLocaleString("es-CO");
+  const valid=showCalculation && delta!==null && Number.isInteger(delta) && delta!==0 && result>=0 && !materialBusy && materialReady;
+  $("saveMaterialQuantity").disabled=!valid;
+  $("materialQuantityMessage").textContent=!item?"Selecciona una referencia.":!measure?"Selecciona la medida que deseas modificar.":deltaText===""?"Escribe una cantidad positiva para sumar o negativa para restar.":!Number.isInteger(delta)||delta===0?"La modificación debe ser un número entero distinto de cero.":result<0?"La cantidad final no puede ser negativa.":"Revisa el resultado y pulsa Actualizar inventario.";
+  $("materialQuantityMessage").classList.toggle("error",!!showCalculation && result!==null && result<0);
+}
+async function removeMaterialReference(id) {
+  if(isInventoryOnlyUser()){alert("Tu usuario no puede administrar referencias.");return;}
+  const item=materialItems.find(x=>x.id===id); if(!item)return;
+  if(!confirm(`¿Retirar “${item.reference}” del color ${item.color}? Su historial se conservará.`))return;
+  try {
+    await setDoc(doc(db,MATERIAL_COLLECTION,id),{active:false,updatedAt:serverTimestamp()},{merge:true});
+    await addDoc(collection(db,MATERIAL_MOVEMENTS),{referenceId:id,color:item.color,reference:item.reference,type:"retirar_referencia",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
+    await setDoc(doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID),{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+  } catch(error){console.error(error);alert("No se pudo retirar la referencia. Verifica los permisos de Firestore.");}
+}
+function downloadMaterialExcel() {
+  const button=$("downloadMaterialExcelButton"), original=button.textContent;
+  if(!materialReady){alert("Espera a que el inventario termine de sincronizarse antes de descargarlo.");return;}
+  button.disabled=true;button.textContent="Preparando Excel…";
+  try {
+    const items=sortedMaterialItems();
+    const rows=[["INVENTARIO DE MATERIAL"],["Última actualización",$("materialLastUser").textContent,"Fecha",$("materialLastDate").textContent],[],["N.º","COLOR","REFERENCIA",...MATERIAL_MEASURES.map(m=>m.label)]];
+    items.forEach((item,index)=>rows.push([index+1,item.color,item.reference,...MATERIAL_MEASURES.map(m=>Number(item[m.key]||0))]));
+    rows.push(["","","TOTALES",...MATERIAL_MEASURES.map(m=>items.reduce((sum,item)=>sum+Number(item[m.key]||0),0))]);
+    const ws=XLSX.utils.aoa_to_sheet(rows);ws["!cols"]=[{wch:8},{wch:18},{wch:22},{wch:13},{wch:13},{wch:13},{wch:13}];
+    const border={top:{style:"thin",color:{rgb:"18201E"}},bottom:{style:"thin",color:{rgb:"18201E"}},left:{style:"thin",color:{rgb:"18201E"}},right:{style:"thin",color:{rgb:"18201E"}}};
+    const style=(r,c,extra)=>{const a=XLSX.utils.encode_cell({r,c});ws[a]||={t:"s",v:""};ws[a].s={...(ws[a].s||{}),...extra,border};};
+    for(let c=0;c<7;c++)style(0,c,{fill:{fgColor:{rgb:"173D35"}},font:{bold:true,color:{rgb:"FFFFFF"},sz:16},alignment:{horizontal:"center"}});
+    for(let c=0;c<7;c++)style(3,c,{fill:{fgColor:{rgb:"EAF1ED"}},font:{bold:true,color:{rgb:"173D35"}},alignment:{horizontal:"center"}});
+    for(let r=4;r<rows.length-1;r++)for(let c=0;c<7;c++)style(r,c,{fill:{fgColor:{rgb:r%2?"FFFFFF":"F5F6F5"}},font:{bold:c>=3},alignment:{horizontal:"center"},numFmt:c>=3?'#,##0':'General'});
+    for(let c=0;c<7;c++)style(rows.length-1,c,{fill:{fgColor:{rgb:"FFF2D2"}},font:{bold:true},alignment:{horizontal:"center"},numFmt:c>=3?'#,##0':'General'});
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Inventario Material");
+    XLSX.writeFile(wb,`Inventario_Material_${new Date().toISOString().slice(0,10)}.xlsx`);
+  } catch(error){console.error(error);alert("No se pudo generar el Excel del inventario de material.");}
+  finally{button.disabled=false;button.textContent=original;}
+}
+function startMaterialInventory() {
+  if(materialUnsubscribe)materialUnsubscribe();
+  if(materialMetaUnsubscribe)materialMetaUnsubscribe();
+  materialReady=false;setMaterialStatus("Conectando inventario compartido…");
+  $("materialTableBody").innerHTML='<tr><td colspan="7" class="inventory-empty">Conectando con Firebase…</td></tr>';
+  materialUnsubscribe=onSnapshot(collection(db,MATERIAL_COLLECTION),snapshot=>{
+    materialItems=snapshot.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.active!==false);
+    materialReady=true;renderMaterialTable();setMaterialStatus("Sincronizado en tiempo real","success");
+    if(!$("materialReferencesModal").hidden)renderMaterialReferenceManager();
+    refreshMaterialReferenceSelect();
+  },error=>{
+    console.error(error);setMaterialStatus("No se pudo sincronizar. Revisa permisos de Firebase.","error");
+    $("materialTableBody").innerHTML='<tr><td colspan="7" class="inventory-empty">No se pudo cargar el inventario. Verifica la conexión y los permisos de Firestore.</td></tr>';
+  });
+  materialMetaUnsubscribe=onSnapshot(doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID),snap=>renderMaterialMeta(snap.exists()?snap.data():{}),error=>console.error(error));
+}
+$("openMaterialReferencesButton").addEventListener("click",()=>{if(isInventoryOnlyUser())return;renderMaterialReferenceManager();openInventoryModal("materialReferencesModal");});
+$("openMaterialQuantityButton").addEventListener("click",()=>{$("materialQuantityForm").reset();$("materialMeasureLabel").hidden=true;$("materialCalculation").hidden=true;refreshMaterialReferenceSelect();updateMaterialCalculation();openInventoryModal("materialQuantityModal");});
+$("downloadMaterialExcelButton").addEventListener("click",downloadMaterialExcel);
+$("materialInventoryBack").addEventListener("click",showHome);
+$("addMaterialReferenceForm").addEventListener("submit",async event=>{
+  event.preventDefault();if(isInventoryOnlyUser()){alert("Tu usuario no puede agregar referencias.");return;}
+  const color=$("newMaterialColor").value.trim().replace(/\s+/g," ").toLocaleUpperCase("es"), reference=$("newMaterialReference").value.trim().replace(/\s+/g," ");
+  const values={l175:Number($("newMaterialL175").value),s145:Number($("newMaterialS145").value),l19:Number($("newMaterialL19").value),s15:Number($("newMaterialS15").value)};
+  if(!color||!reference||Object.values(values).some(v=>!Number.isInteger(v)||v<0))return;
+  if(materialItems.some(x=>x.active!==false&&x.color.toLocaleLowerCase("es")===color.toLocaleLowerCase("es")&&x.reference.toLocaleLowerCase("es")===reference.toLocaleLowerCase("es"))){alert("Esa referencia ya está registrada para ese color.");return;}
+  try{
+    const ref=doc(collection(db,MATERIAL_COLLECTION));
+    await setDoc(ref,{color,reference,...values,active:true,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),createdBy:auth.currentUser?.email||"Usuario"});
+    await addDoc(collection(db,MATERIAL_MOVEMENTS),{referenceId:ref.id,color,reference,type:"agregar_referencia",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
+    await setDoc(doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID),{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+    event.target.reset();["newMaterialL175","newMaterialS145","newMaterialL19","newMaterialS15"].forEach(id=>$(id).value="0");
+  }catch(error){console.error(error);alert("No se pudo agregar la referencia. Verifica los permisos de Firestore.");}
+});
+$("materialReferenceSelect").addEventListener("change",()=>{$("materialMeasureSelect").value="";$("materialDelta").value="";updateMaterialCalculation();});
+$("materialMeasureSelect").addEventListener("change",()=>{$("materialDelta").value="";updateMaterialCalculation();});
+$("materialDelta").addEventListener("input",updateMaterialCalculation);
+$("materialQuantityForm").addEventListener("submit",async event=>{
+  event.preventDefault();const item=selectedMaterialItem(),measure=$("materialMeasureSelect").value,delta=Number($("materialDelta").value);
+  if(!item||!MATERIAL_MEASURES.some(m=>m.key===measure)||!Number.isInteger(delta)||delta===0)return;
+  materialBusy=true;updateMaterialCalculation();
+  const movementRef=doc(collection(db,MATERIAL_MOVEMENTS)),ref=doc(db,MATERIAL_COLLECTION,item.id),meta=doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID);
+  try{
+    await runTransaction(db,async transaction=>{
+      const snap=await transaction.get(ref);if(!snap.exists()||snap.data().active===false)throw new Error("La referencia ya no está disponible.");
+      const previous=Number(snap.data()[measure]||0),next=previous+delta;if(next<0)throw new Error("La cantidad final no puede ser negativa. Actualiza la pantalla y vuelve a intentar.");
+      transaction.update(ref,{[measure]:next,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.email||"Usuario"});
+      transaction.set(movementRef,{referenceId:item.id,color:item.color,reference:item.reference,measure,measureLabel:MATERIAL_MEASURES.find(m=>m.key===measure).label,previous,delta,result:next,type:delta>0?"entrada":"salida",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
+      transaction.set(meta,{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+    });
+    closeInventoryModal("materialQuantityModal");$("materialQuantityForm").reset();
+  }catch(error){console.error(error);alert(error.message||"No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");}
+  finally{materialBusy=false;updateMaterialCalculation();}
+});
 
 // Respaldo local temporal para recuperar datos de producción de cada dispositivo.
 (function setupProductionBackupExport(){

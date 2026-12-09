@@ -1,4 +1,4 @@
-const CACHE_NAME = "krokicol-pwa-v61";
+const CACHE_NAME = "krokicol-pwa-v63";
 const APP_SHELL = [
   "./",
   "./index.html",

@@ -55,8 +55,16 @@
         <small>Producción por operario, color y talla en cada lote</small><span class="module-status">Disponible</span>
       </button>
       <button class="module-card" data-section="inventario" type="button">
-        <span class="module-icon">▥</span><strong>Inventario</strong>
+        <span class="module-icon">▥</span><strong>Inventario Cajas</strong>
         <small>Control de existencias</small><span class="module-status">Disponible</span>
+      </button>
+      <button class="module-card" data-section="inventario-material" type="button">
+        <span class="module-icon">▤</span><strong>Inventario de Material</strong>
+        <small>Control de existencias por color, referencia y medida</small><span class="module-status">Disponible</span>
+      </button>
+      <button class="module-card" data-section="formatos-blanco" type="button">
+        <span class="module-icon">▤</span><strong>Formatos para imprimir</strong>
+        <small>Visualiza y descarga formatos individuales por lote</small><span class="module-status">Disponible</span>
       </button>
     </section>
 
@@ -64,13 +72,6 @@
       <button class="formats-card" data-section="formatos" type="button">
         <span class="formats-icon">▧</span>
         <span><strong>Formatos Guía App</strong><small>Biblioteca de formatos base</small></span>
-        <span class="module-status">Disponible</span>
-      </button>
-    </section>
-    <section class="formats-section">
-      <button class="formats-card" data-section="formatos-blanco" type="button">
-        <span class="formats-icon">▤</span>
-        <span><strong>Formatos para imprimir</strong><small>Visualiza y descarga formatos individuales por lote</small></span>
         <span class="module-status">Disponible</span>
       </button>
     </section>
@@ -204,6 +205,76 @@
     <p class="inventory-footnote">Los cambios se comparten en tiempo real entre los usuarios autorizados. Este inventario funciona de manera independiente de las demás categorías.</p>
   </section>
 </main>
+
+<main class="inventory-screen" id="materialInventoryView" hidden>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>INVENTARIO DE MATERIAL</small></div></div>
+    <button class="back-home" id="materialInventoryBack" type="button">← Menú principal</button>
+  </header>
+  <section class="inventory-container">
+    <div class="inventory-heading">
+      <div><p class="eyebrow">CONTROL DE EXISTENCIAS</p><h1>INVENTARIO DE MATERIAL</h1><p class="muted">Consulta y actualiza las existencias por color, referencia y medida.</p></div>
+      <div class="inventory-actions">
+        <button class="button secondary" id="openMaterialReferencesButton" type="button">＋ Modificar referencias</button>
+        <button class="button primary" id="openMaterialQuantityButton" type="button">＋ / − Modificar cantidad</button>
+        <button class="button secondary" id="downloadMaterialExcelButton" type="button">↓ Descargar Excel</button>
+      </div>
+    </div>
+    <div class="inventory-meta">
+      <div><span>Última actualización</span><strong id="materialLastUser">Sin movimientos registrados</strong></div>
+      <div><span>Fecha</span><strong id="materialLastDate">—</strong></div>
+      <div class="inventory-sync" id="materialSyncStatus"><span class="sync-dot"></span> Conectando inventario compartido…</div>
+    </div>
+    <section class="inventory-table-card">
+      <div class="inventory-table-title"><p class="eyebrow">EXISTENCIAS</p><h2>INVENTARIO MATERIAL</h2></div>
+      <div class="inventory-table-scroll">
+        <table class="inventory-table material-inventory-table">
+          <thead><tr><th>N.º</th><th>COLOR</th><th>REFERENCIA</th><th>L 1.75</th><th>S 1.45</th><th>L 1.9</th><th>S 1.5</th></tr></thead>
+          <tbody id="materialTableBody"><tr><td colspan="7" class="inventory-empty">Cargando referencias…</td></tr></tbody>
+          <tfoot><tr><th colspan="3">TOTALES</th><th id="materialTotalL175">0</th><th id="materialTotalS145">0</th><th id="materialTotalL19">0</th><th id="materialTotalS15">0</th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+    <p class="inventory-footnote">Este inventario se sincroniza en tiempo real y funciona de manera independiente del Inventario Cajas.</p>
+  </section>
+</main>
+
+<div class="inventory-modal-backdrop" id="materialReferencesModal" hidden>
+  <section class="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="materialReferencesModalTitle">
+    <div class="inventory-modal-heading"><div><p class="eyebrow">ADMINISTRAR LISTA</p><h2 id="materialReferencesModalTitle">Modificar referencias</h2></div><button class="modal-close" data-close-inventory-modal="materialReferencesModal" type="button" aria-label="Cerrar">×</button></div>
+    <form id="addMaterialReferenceForm" class="inventory-form">
+      <div class="material-reference-fields">
+        <label>Color<input id="newMaterialColor" maxlength="60" placeholder="Ej. NEGRO" required></label>
+        <label>Referencia<input id="newMaterialReference" maxlength="80" placeholder="Escribe la referencia" required></label>
+        <label>L 1.75<input id="newMaterialL175" type="number" min="0" step="1" value="0" required></label>
+        <label>S 1.45<input id="newMaterialS145" type="number" min="0" step="1" value="0" required></label>
+        <label>L 1.9<input id="newMaterialL19" type="number" min="0" step="1" value="0" required></label>
+        <label>S 1.5<input id="newMaterialS15" type="number" min="0" step="1" value="0" required></label>
+      </div>
+      <button class="button primary" type="submit">Agregar referencia</button>
+    </form>
+    <div class="inventory-existing-heading"><strong>Referencias registradas</strong><span id="materialReferenceCount"></span></div>
+    <div id="materialReferenceManager" class="inventory-reference-manager"></div>
+    <p class="inventory-modal-note">Al retirar una referencia, su historial de movimientos se conserva y deja de aparecer en la tabla principal.</p>
+  </section>
+</div>
+
+<div class="inventory-modal-backdrop" id="materialQuantityModal" hidden>
+  <section class="inventory-modal quantity-modal" role="dialog" aria-modal="true" aria-labelledby="materialQuantityModalTitle">
+    <div class="inventory-modal-heading"><div><p class="eyebrow">ACTUALIZAR EXISTENCIAS</p><h2 id="materialQuantityModalTitle">Modificar cantidad</h2></div><button class="modal-close" data-close-inventory-modal="materialQuantityModal" type="button" aria-label="Cerrar">×</button></div>
+    <form id="materialQuantityForm" class="inventory-form">
+      <label>Elige una referencia<select id="materialReferenceSelect" required><option value="">Selecciona una referencia</option></select></label>
+      <label id="materialMeasureLabel" hidden>¿Qué medida deseas modificar?<select id="materialMeasureSelect"><option value="">Selecciona una medida</option><option value="l175">L 1.75</option><option value="s145">S 1.45</option><option value="l19">L 1.9</option><option value="s15">S 1.5</option></select></label>
+      <div class="inventory-calculation" id="materialCalculation" hidden>
+        <div><span>Actual</span><strong id="materialCurrentQuantity">—</strong></div>
+        <div><span>Modificación (+ / −)</span><input id="materialDelta" type="number" step="1" placeholder="Ej. -10" required></div>
+        <div><span>Resultado</span><strong id="materialNewQuantity">—</strong></div>
+      </div>
+      <p class="inventory-validation" id="materialQuantityMessage">Selecciona una referencia.</p>
+      <button class="button primary" id="saveMaterialQuantity" type="submit" disabled>Actualizar inventario</button>
+    </form>
+  </section>
+</div>
 
 <div class="inventory-modal-backdrop" id="referencesModal" hidden>
   <section class="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="referencesModalTitle">

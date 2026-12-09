@@ -53,3 +53,18 @@ Las referencias I18 A, I18 BL, I18 NE, I19 BL e I19 NE se muestran como encabeza
 - La sincronización requiere conexión a internet y reglas de Firestore que permitan lectura y escritura a usuarios autenticados en `produccion_compartida`. Si las reglas actuales no permiten esa colección, Firebase mostrará un error y será necesario ajustar las reglas en la consola.
 - La combinación evita sobrescribir lotes distintos guardados desde dispositivos diferentes; para un mismo lote, debe evitarse editar simultáneamente el mismo registro desde dos dispositivos.
 - Antes de usar en producción, importar el respaldo del supervisor desde la pantalla principal y verificar los lotes en más de un dispositivo.
+
+## Inventario de material
+
+Se incorporó el módulo **Inventario de Material**, independiente del Inventario Cajas. Cada referencia guarda color, referencia y cuatro existencias separadas: `l175` (L 1.75), `s145` (S 1.45), `l19` (L 1.9) y `s15` (S 1.5). La modificación de cantidades requiere seleccionar primero la referencia y después la medida; permite sumar o restar sin dejar existencias negativas.
+
+El módulo sincroniza sus datos mediante las colecciones Firestore `inventario_material`, `inventario_material_movimientos` e `inventario_material_meta`. Para publicar esta versión, además de subir los archivos de la aplicación, se deben actualizar las reglas de Firestore con el contenido del archivo `firestore.rules`, pues incluye los permisos específicos del nuevo inventario. La caché PWA se actualizó a `krokicol-pwa-v62`.
+
+
+## Ajuste de Pegue y Línea (v63)
+
+- Las cantidades de **Inyectadas** se recuperan automáticamente desde Planta por lote, color y talla. Si una talla aparece en varias estaciones de Planta, se suman sus cantidades y se muestra una sola columna por talla.
+- **Averiados** y **Buenos** son campos manuales e independientes; registrar averiados no modifica ni descuenta los buenos.
+- Los totales de cada fila se calculan por separado. La fila **TOTAL POR TALLAS** suma únicamente los Buenos.
+- El formato de Empaque continúa recibiendo los Buenos registrados manualmente en Pegue o Línea.
+- Se actualizó la caché PWA a `krokicol-pwa-v63`.

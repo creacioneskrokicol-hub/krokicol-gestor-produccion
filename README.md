@@ -68,3 +68,4 @@ El módulo sincroniza sus datos mediante las colecciones Firestore `inventario_m
 - Los totales de cada fila se calculan por separado. La fila **TOTAL POR TALLAS** suma únicamente los Buenos.
 - El formato de Empaque continúa recibiendo los Buenos registrados manualmente en Pegue o Línea.
 - Se actualizó la caché PWA a `krokicol-pwa-v63`.
+Prueba de actualización de publicación - KROKI.

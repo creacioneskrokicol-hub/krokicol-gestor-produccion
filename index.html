@@ -36,7 +36,7 @@
 
   <main class="home-screen" id="homeScreen" hidden>
     <section class="home-intro">
-      <div class="home-intro-top"><p class="eyebrow">GESTOR INTERNO</p><div class="session-actions"><span class="session-badge" id="activeSessionBadge" hidden></span><button class="back-home logout-home" id="logoutButton" type="button">Cerrar sesión</button></div></div>
+      <div class="home-intro-top"><div class="home-intro-brand"><p class="eyebrow">GESTOR INTERNO</p><button class="back-home logout-home" id="logoutButton" type="button">Cerrar sesión</button></div><div class="session-actions"><span class="session-badge" id="activeSessionBadge" hidden></span><button class="lots-quick-access" data-section="lotes" type="button"><span aria-hidden="true">▤</span> Lotes</button></div></div>
       <h1>Control de producción</h1>
       <p class="muted">Selecciona la sección que deseas utilizar.</p>
     </section>
@@ -92,6 +92,30 @@
 
 
   
+<main class="program-screen" id="lotsView" hidden>
+  <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>CONTROL ANUAL DE LOTES</small></div></div><button class="back-home" id="lotsBack" type="button">← Menú principal</button></header>
+  <section class="program-container">
+    <div class="program-heading">
+      <div><p class="eyebrow">GESTIÓN Y SEGUIMIENTO</p><h1>LOTES</h1><p class="muted">Consulta los lotes programados y lleva el consecutivo anual.</p></div>
+      <button class="button secondary" id="downloadLotsExcel" type="button">↓ Descargar listado Excel</button>
+    </div>
+    <div class="lots-summary-card">
+      <div><span class="eyebrow">LOTES PROGRAMADOS</span><strong id="lotsAnnualCount">0</strong><small id="lotsAnnualLabel">En el año seleccionado</small></div>
+      <label class="lots-year-filter">Año
+        <select id="lotsYearFilter"><option value="all">Todos los años</option></select>
+      </label>
+    </div>
+    <h2 class="list-title">Listado por consecutivo</h2>
+    <div class="lots-table-wrap">
+      <table class="lots-table">
+        <thead><tr><th>N.º</th><th>LOTE</th><th>REFERENCIA</th><th>FECHA PROGRAMACIÓN</th><th>ESTADO</th></tr></thead>
+        <tbody id="lotsTableBody"></tbody>
+      </table>
+    </div>
+    <p class="program-footnote">El consecutivo se obtiene del número de lote registrado en Programación. El listado se actualiza con los lotes sincronizados en Firebase.</p>
+  </section>
+</main>
+
 <main class="program-screen" id="programacionView" hidden>
 <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>PROGRAMACIÓN DE LOTES</small></div></div><button class="back-home" id="programBack" type="button">← Menú principal</button></header>
 <section class="program-container" id="programListView"><div class="program-heading"><div><p class="eyebrow">GESTIÓN DE LOTES</p><h1>PROGRAMACIÓN</h1><p class="muted">Consulta y administra las programaciones registradas.</p></div><button class="button primary" id="newProgramButton">＋ AÑADIR PROGRAMACIÓN</button></div><h2 class="list-title">Lotes registrados</h2><div class="lot-list" id="lotList"></div><p class="program-footnote">Los lotes se sincronizan entre los dispositivos autorizados mediante Firebase.</p></section>
@@ -124,22 +148,35 @@
 
   <main class="formats-screen" id="blankFormatsView" hidden>
     <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>FORMATOS PARA PRODUCCIÓN</small></div></div><button class="back-home" id="blankFormatsBack" type="button">← Menú principal</button></header>
-    <section class="formats-container">
-      <div class="formats-heading"><div><p class="eyebrow">DOCUMENTOS POR LOTE</p><h1>Formatos para imprimir</h1><p class="muted">Busca un lote, revisa cómo quedará cada formato y descarga el documento del área.</p></div></div>
-      <div class="program-card blank-lot-search"><label for="blankLotSearch"><strong>Número de lote</strong><input id="blankLotSearch" type="search" placeholder="Escribe el número de lote"></label><p id="blankLotMessage" class="muted" role="status">Escribe el lote para consultar su programación.</p></div>
-      <div class="format-grid" id="blankFormatGrid"><p class="muted">Los formatos aparecerán cuando selecciones un lote.</p></div>
-      <p class="library-footnote">Selecciona “Ver formato” para revisar la hoja antes de descargarla. Los campos de producción permanecen vacíos para que cada área registre su trabajo.</p>
+    <section class="formats-container material-plant-container">
+      <div class="formats-heading material-plant-list-heading">
+        <div><p class="eyebrow">FORMATOS INDEPENDIENTES</p><h1>FORMATOS PARA IMPRIMIR</h1><p class="muted">Selecciona un formato para desplegar su configuración y preparar el archivo de impresión.</p></div>
+      </div>
+      <h2 class="list-title">Formatos disponibles</h2>
+      <div class="material-plant-format-list">
+        <article class="material-plant-format-item">
+          <button class="material-plant-format-trigger" id="toggleMaterialPlantFormat" type="button" aria-expanded="false" aria-controls="materialPlantFormatDetails">
+            <span class="material-plant-format-icon">▤</span>
+            <span class="material-plant-format-title"><strong>Formato Material - Planta</strong><small>Configuración de colores y referencias para el área de planta</small></span>
+            <span class="module-status">Disponible</span>
+            <span class="material-plant-format-chevron" aria-hidden="true">⌄</span>
+          </button>
+          <div class="material-plant-format-details" id="materialPlantFormatDetails" hidden>
+            <div class="material-plant-intro"><strong>Configurar formato</strong><span>Agrega un bloque por cada color. Puedes incluir de 1 a 4 referencias por color; cada referencia tendrá su propia fila y su espacio de cantidad.</span></div>
+            <div id="materialPlantColorBlocks" class="material-plant-color-blocks"></div>
+            <section class="material-plant-preview-section" aria-live="polite">
+              <div class="material-plant-preview-heading"><div><p class="eyebrow">VISTA PREVIA</p><h2>Así se verá en Excel</h2><p class="muted">La tabla se actualiza automáticamente mientras configuras los colores y las referencias.</p></div><span class="material-plant-preview-tag">Vista de impresión</span></div>
+              <div class="material-plant-preview-scroll"><div id="materialPlantExcelPreview" class="material-plant-excel-preview"></div></div>
+            </section>
+            <div class="material-plant-controls">
+              <button class="button secondary" id="addMaterialPlantColor" type="button">＋ Agregar color</button>
+              <button class="button primary" id="downloadMaterialPlantExcel" type="button">↓ Descargar Excel</button>
+            </div>
+            <p class="library-footnote">El archivo se genera con las celdas de color combinadas verticalmente según el número de referencias. Las referencias y cantidades mantienen sus filas individuales.</p>
+          </div>
+        </article>
+      </div>
     </section>
-    <div class="preview-modal-backdrop" id="blankPreviewModal" hidden>
-      <section class="preview-modal" role="dialog" aria-modal="true" aria-labelledby="blankPreviewTitle">
-        <div class="preview-modal-head">
-          <div><p class="eyebrow">VISTA PREVIA DEL DOCUMENTO</p><h2 id="blankPreviewTitle">Formato</h2><p class="muted" id="blankPreviewSubtitle"></p></div>
-          <button class="modal-close" id="closeBlankPreview" type="button" aria-label="Cerrar">×</button>
-        </div>
-        <div class="preview-sheet-wrap" id="blankPreviewContent"><p class="muted">Cargando vista previa…</p></div>
-        <div class="preview-modal-actions"><span class="muted">Esta es una vista previa. El archivo descargado conserva la plantilla Excel.</span><button class="button primary" id="downloadFromPreview" type="button">↓ Descargar Excel</button></div>
-      </section>
-    </div>
   </main>
 
   <main class="formats-screen" id="operariosView" hidden>

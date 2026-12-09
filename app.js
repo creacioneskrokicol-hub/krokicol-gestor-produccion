@@ -93,7 +93,6 @@ function applyInventoryReadOnlyUI() {
     if (!root) return;
     // Todos los campos de estos módulos son de consulta para el usuario de inventarios.
     root.querySelectorAll("input, textarea, select").forEach(el => {
-      if (el.id === "blankLotSearch") { el.disabled = false; el.readOnly = false; return; }
       el.disabled = true;
       el.readOnly = true;
     });
@@ -210,6 +209,7 @@ function showHome() {
   }
   $("operariosView").hidden = true;
   $("areasView").hidden = true;
+  $("lotsView").hidden = true;
   $("homeScreen").hidden = false;
   $("sectionView").hidden = true;
   $("formatsView").hidden = true;
@@ -218,15 +218,16 @@ function showHome() {
   $("materialInventoryView").hidden = true;
   $("blankFormatsView").hidden = true;
 }
-function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","areasView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
+function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","areasView","lotsView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
 function openSection(key, addHistory = true) {
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
   }
+  if (key === "lotes") { hideMainViews(); $("lotsView").hidden = false; renderLotsDashboard(false); return; }
   if (key === "operarios") { hideMainViews(); $("operariosView").hidden = false; renderOperariosLots(); return; }
   if (key === "areas") { hideMainViews(); $("areasView").hidden = false; renderProductionAreaLots(); return; }
   if (key === "formatos") { hideMainViews(); $("formatsView").hidden = false; renderFormats(); return; }
-  if (key === "formatos-blanco") { hideMainViews(); $("blankFormatsView").hidden = false; resetBlankFormats(); return; }
+  if (key === "formatos-blanco") { hideMainViews(); $("blankFormatsView").hidden = false; resetMaterialPlantFormat(); return; }
   if (key === "programacion") { $("homeScreen").hidden = true; $("sectionView").hidden = true; $("formatsView").hidden = true; $("programacionView").hidden = false; $("inventoryView").hidden = true; showLotList(); return; }
   if (key === "inventario") { hideMainViews(); $("inventoryView").hidden = false; startInventory(); return; }
   if (key === "inventario-material") { hideMainViews(); $("materialInventoryView").hidden = false; startMaterialInventory(); return; }
@@ -403,6 +404,7 @@ function startProductionSync(user) {
     const changedIds = new Set(snapshot.docChanges().map(change => change.doc.id));
     if (changedIds.has("kroki_programaciones_v1")) {
       if (typeof renderLotList === "function" && !$("programacionView").hidden) renderLotList();
+      if (typeof renderLotsDashboard === "function" && $("lotsView") && !$("lotsView").hidden) renderLotsDashboard(true);
       if (typeof renderProductionAreaLots === "function" && !$("areasView").hidden) renderProductionAreaLots();
       if (typeof renderOperariosLots === "function" && !$("operariosView").hidden) renderOperariosLots();
     } else if (
@@ -503,6 +505,67 @@ function savePrograms(x){localStorage.setItem(PROGRAM_KEY,JSON.stringify(x))}
 function makeId(){return "lot_"+Date.now()+"_"+Math.random().toString(36).slice(2,8)}
 function showLotList(){$("programListView").hidden=false;$("programEditorView").hidden=true;renderLotList()}
 function renderLotList(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));const readOnly=isInventoryOnlyUser();$("newProgramButton").hidden=readOnly;$("lotList").innerHTML=lots.length?lots.map(x=>`<article class="lot-row"><div class="lot-name">${escapeHtml(x.reference||"Sin referencia")} - ${escapeHtml(x.lot||"Sin lote")}</div><div class="lot-row-actions"><span class="lot-status ${x.status==="finished"?"finished":"in-progress"}">${x.status==="finished"?"Terminado":"En proceso"}</span><button class="button small-button" data-edit-lot="${escapeHtml(x.id)}">${readOnly?"Consultar":"Editar"}</button>${readOnly?"":`<button class="button small-button danger-button" type="button" data-delete-lot="${escapeHtml(x.id)}">Eliminar</button>`}</div></article>`).join(""):'<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Los lotes aparecerán cuando estén registrados.</span></div>';document.querySelectorAll("[data-edit-lot]").forEach(b=>b.addEventListener("click",()=>openProgram(b.dataset.editLot)));document.querySelectorAll("[data-delete-lot]").forEach(b=>b.addEventListener("click",()=>deleteFinishedProgram(b.dataset.deleteLot)));applyInventoryReadOnlyUI()}
+
+// PANEL DE LOTES: listado anual ordenado por consecutivo del número de lote.
+function getLotTrackingMeta(program) {
+  const raw = String(program?.lot || "").trim();
+  const digits = raw.replace(/\D/g, "");
+  let year = "";
+  let month = 0;
+  let sequence = 0;
+  if (digits.length >= 5) {
+    year = `20${digits.slice(0, 2)}`;
+    month = Number(digits.slice(2, 4)) || 0;
+    sequence = Number(digits.slice(4)) || 0;
+  }
+  if (!year) {
+    const date = String(program?.programDate || program?.startDate || "");
+    year = date.match(/^\d{4}/)?.[0] || "Sin año";
+    sequence = Number(digits.slice(-3)) || 0;
+  }
+  return { year, month, sequence, raw };
+}
+function getTrackedLots() {
+  return getPrograms().map(program => ({ program, ...getLotTrackingMeta(program) }));
+}
+function renderLotsDashboard(preserveYear = true) {
+  const select = $("lotsYearFilter");
+  if (!select) return;
+  const previous = preserveYear ? select.value : "";
+  const rows = getTrackedLots();
+  const years = [...new Set(rows.map(row => row.year).filter(year => year !== "Sin año"))].sort((a,b) => Number(b)-Number(a));
+  const preferred = years[0] || String(new Date().getFullYear());
+  select.innerHTML = `<option value="all">Todos los años</option>${years.map(year => `<option value="${escapeHtml(year)}">${escapeHtml(year)}</option>`).join("")}`;
+  select.value = previous === "all" || years.includes(previous) ? previous : preferred;
+  const selectedYear = select.value;
+  const filtered = rows.filter(row => selectedYear === "all" || row.year === selectedYear)
+    .sort((a,b) => a.sequence-b.sequence || a.month-b.month || String(a.program.lot).localeCompare(String(b.program.lot), "es", {numeric:true}));
+  $("lotsAnnualCount").textContent = String(filtered.length);
+  $("lotsAnnualLabel").textContent = selectedYear === "all" ? "Lotes programados en todos los años" : `Lotes programados en ${selectedYear}`;
+  const body = $("lotsTableBody");
+  body.innerHTML = filtered.length ? filtered.map((row,index) => {
+    const p = row.program;
+    const date = p.programDate || p.startDate || "—";
+    const status = p.status === "finished" ? "Terminado" : "En proceso";
+    return `<tr><td>${row.sequence || index+1}</td><td><strong>${escapeHtml(p.lot || "—")}</strong></td><td>${escapeHtml(p.reference || "Sin referencia")}</td><td>${escapeHtml(date)}</td><td><span class="lot-status ${p.status === "finished" ? "finished" : "in-progress"}">${status}</span></td></tr>`;
+  }).join("") : '<tr><td colspan="5" class="lots-empty-cell">No hay lotes programados para este año.</td></tr>';
+}
+function downloadLotsListExcel() {
+  if (!window.XLSX) { alert("No está disponible la herramienta para generar Excel."); return; }
+  const selectedYear = $("lotsYearFilter").value;
+  const rows = getTrackedLots().filter(row => selectedYear === "all" || row.year === selectedYear)
+    .sort((a,b) => a.sequence-b.sequence || a.month-b.month || String(a.program.lot).localeCompare(String(b.program.lot), "es", {numeric:true}));
+  const yearLabel = selectedYear === "all" ? "Todos los años" : selectedYear;
+  const data = [["CONTROL DE LOTES PROGRAMADOS"],["Año",yearLabel],["Total de lotes",rows.length],[],["CONSECUTIVO","NÚMERO DE LOTE","REFERENCIA","FECHA DE PROGRAMACIÓN","FECHA DE INICIO","FECHA DE FINALIZACIÓN","ESTADO"]];
+  rows.forEach((row,index) => data.push([row.sequence || index+1,row.program.lot || "",row.program.reference || "",row.program.programDate || "",row.program.startDate || "",row.program.endDate || "",row.program.status === "finished" ? "Terminado" : "En proceso"]));
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  ws["!cols"] = [{wch:14},{wch:18},{wch:24},{wch:22},{wch:18},{wch:22},{wch:16}];
+  ws["!merges"] = [{s:{r:0,c:0},e:{r:0,c:6}}];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Lotes");
+  const fileYear = selectedYear === "all" ? "Todos_los_anos" : selectedYear;
+  XLSX.writeFile(wb,`Listado_de_lotes_${fileYear}.xlsx`);
+}
+
 async function deleteFinishedProgram(id){
   if (!canOperateProduction()) { alert("Tu usuario no tiene permisos para eliminar lotes."); return; }
   const program=getPrograms().find(x=>x.id===id);
@@ -609,7 +672,10 @@ function formatDownloadName(reference, lot, format){const clean=v=>String(v||"")
 $('addColorRow').addEventListener('click',addColorRow);
 $('mainColorRows').addEventListener('click',e=>{const btn=e.target.closest('[data-remove-color]');if(btn)removeColorRow(Number(btn.dataset.removeColor))});
 $('mainColorRows').addEventListener('input',e=>{const t=e.target;if(t.matches('[data-field="name"]')){const i=t.dataset.color;document.querySelectorAll(`[data-area-color="${i}"]`).forEach(el=>el.textContent=t.value||`COLOR ${Number(i)+1}`)}});
-$('newProgramButton').addEventListener('click',()=>openProgram());$('backToLots').addEventListener('click',showLotList);$('programBack').addEventListener('click',showHome);$('openFormatPicker').addEventListener('click',openFormatModal);$('closeFormatModal').addEventListener('click',()=>$('formatModal').hidden=true);$('cancelFormatSelection').addEventListener('click',()=>$('formatModal').hidden=true);$('confirmFormatSelection').addEventListener('click',()=>{draftSelectedFormats=[...$('formatChoiceGrid').querySelectorAll('input:checked')].map(x=>x.value);$('formatModal').hidden=true;renderSelectedFormatChips()});$('saveProgramButton').addEventListener('click',saveCurrentProgram);$('finishProgramButton').addEventListener('click',finishCurrentProgram);
+$('newProgramButton').addEventListener('click',()=>openProgram());$('backToLots').addEventListener('click',showLotList);$('programBack').addEventListener('click',showHome);
+$('lotsBack').addEventListener('click',showHome);
+$('lotsYearFilter').addEventListener('change',()=>renderLotsDashboard(true));
+$('downloadLotsExcel').addEventListener('click',downloadLotsListExcel);$('openFormatPicker').addEventListener('click',openFormatModal);$('closeFormatModal').addEventListener('click',()=>$('formatModal').hidden=true);$('cancelFormatSelection').addEventListener('click',()=>$('formatModal').hidden=true);$('confirmFormatSelection').addEventListener('click',()=>{draftSelectedFormats=[...$('formatChoiceGrid').querySelectorAll('input:checked')].map(x=>x.value);$('formatModal').hidden=true;renderSelectedFormatChips()});$('saveProgramButton').addEventListener('click',saveCurrentProgram);$('finishProgramButton').addEventListener('click',finishCurrentProgram);
 $('pReference').addEventListener('change',()=>{const ref=$('pReference').value.trim().toLowerCase();if(currentProgramId)return;const prev=getPrograms().filter(x=>x.reference.trim().toLowerCase()===ref).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""))[0];if(prev&&confirm(`¿Usar como sugerencia los colores, tallas y formatos de ${prev.reference}?`)){$('pSizes').value=prev.sizes||"";renderColorRows(prev.colors||[]);draftSelectedFormats=[...(prev.formats||[])];renderAreaRows("capelladaRows",prev.capellada||[]);renderAreaRows("correasRows",prev.correas||[]);renderSelectedFormatChips()}});
 
 // Biblioteca local de plantillas: las plantillas originales se incluyen en /templates.
@@ -661,21 +727,155 @@ function renderFormats(){
   }));
   applyInventoryReadOnlyUI();
 }
-function resetBlankFormats(){const input=$("blankLotSearch");input.value="";$("blankLotMessage").textContent="Escribe el lote para consultar su programación.";$("blankFormatGrid").innerHTML='<p class="muted">Los formatos aparecerán cuando selecciones un lote.</p>';}
-function findProgramByLot(value){const q=String(value||"").trim().toLocaleLowerCase("es");if(!q)return null;return getPrograms().find(p=>String(p.lot||"").trim().toLocaleLowerCase("es")===q)||null;}
-function renderBlankFormats(){
-  const lot=$("blankLotSearch").value.trim();
-  const program=findProgramByLot(lot);
-  const grid=$("blankFormatGrid");
-  if(!lot){$("blankLotMessage").textContent="Escribe el lote para consultar su programación.";grid.innerHTML='<p class="muted">Los formatos aparecerán cuando selecciones un lote.</p>';return;}
-  if(!program){$("blankLotMessage").textContent="No encontramos ese lote. Verifica el número o guarda primero su programación en este navegador.";grid.innerHTML="";return;}
-  const chosen=BLANK_FORMATS.filter(([id])=>(program.formats||[]).includes(id));
-  $("blankLotMessage").textContent=`Lote ${program.lot} · ${program.reference} · ${chosen.length} formato(s) seleccionado(s)`;
-  grid.innerHTML=chosen.length?chosen.map(([id,name])=>`<article class="format-item blank-format-item" data-blank-preview="${id}" tabindex="0" role="button" aria-label="Ver vista previa de ${escapeHtml(name)}"><div class="format-file-icon">▤</div><div class="format-meta"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(program.reference)} · Lote ${escapeHtml(program.lot)} · Producción en blanco</small></div><div class="format-actions"><button class="button outline small-button" type="button" data-blank-preview-button="${id}">Ver formato</button><button class="button primary small-button" type="button" data-blank-download="${id}">Descargar Excel</button></div></article>`).join(""):'<p class="muted">Este lote no tiene áreas seleccionadas en su programación.</p>';
-  grid.querySelectorAll("[data-blank-preview-button]").forEach(btn=>btn.addEventListener("click",e=>{e.stopPropagation();openBlankPreview(program,btn.dataset.blankPreviewButton).catch(err=>{console.error(err);alert("No se pudo preparar la vista previa de este formato.");});}));
-  grid.querySelectorAll("[data-blank-preview]").forEach(card=>{card.addEventListener("click",e=>{if(e.target.closest("button"))return;openBlankPreview(program,card.dataset.blankPreview).catch(err=>{console.error(err);alert("No se pudo preparar la vista previa de este formato.");});});card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openBlankPreview(program,card.dataset.blankPreview).catch(err=>{console.error(err);alert("No se pudo preparar la vista previa de este formato.");});}});});
-  grid.querySelectorAll("[data-blank-download]").forEach(btn=>btn.addEventListener("click",e=>{e.stopPropagation();downloadBlankAreaExcel(program,btn.dataset.blankDownload).catch(err=>{console.error(err);alert("No se pudo generar el formato. Comprueba que la plantilla esté disponible.");});}));
+// FORMATO MATERIAL - PLANTA: independiente de lotes e inventarios.
+const materialPlantFormatTrigger = $("toggleMaterialPlantFormat");
+materialPlantFormatTrigger.addEventListener("click", () => {
+  const details = $("materialPlantFormatDetails");
+  const expanded = materialPlantFormatTrigger.getAttribute("aria-expanded") === "true";
+  materialPlantFormatTrigger.setAttribute("aria-expanded", String(!expanded));
+  details.hidden = expanded;
+  materialPlantFormatTrigger.classList.toggle("is-expanded", !expanded);
+});
+let materialPlantBlockSequence = 0;
+function createMaterialPlantColorBlock(){
+  const id=++materialPlantBlockSequence;
+  const host=$("materialPlantColorBlocks");
+  const block=document.createElement("section");
+  block.className="material-plant-color-card";
+  block.dataset.colorBlock=id;
+  block.innerHTML=`
+    <div class="material-plant-card-heading"><div><span class="material-plant-number">${host.children.length+1}</span><strong>Color</strong></div>
+      <button class="text-danger" type="button" data-remove-material-color="${id}" ${host.children.length===0?'hidden':''}>Quitar color</button></div>
+    <div class="material-plant-fields">
+      <label>Color<input type="text" data-material-color placeholder="Ej. NEGRO" maxlength="40" autocomplete="off"></label>
+      <label>Número de referencias<select data-material-ref-count aria-label="Número de referencias">${[1,2,3,4].map(n=>`<option value="${n}" ${n===1?'selected':''}>${n} ${n===1?'referencia':'referencias'}</option>`).join('')}</select></label>
+    </div>
+    <div class="material-plant-reference-fields" data-material-reference-fields>${materialPlantReferenceInputs(1,[])}</div>`;
+  host.appendChild(block);
+  refreshMaterialPlantBlockControls();
+  renderMaterialPlantPreview();
 }
+function materialPlantReferenceInputs(count,values){
+  return Array.from({length:count},(_,i)=>`<label>Referencia ${i+1}<input type="text" data-material-reference="${i}" value="${escapeHtml(values[i]||'')}" placeholder="Ej. L 1.75" maxlength="40" autocomplete="off"></label>`).join('');
+}
+function refreshMaterialPlantBlockControls(){
+  const blocks=Array.from($("materialPlantColorBlocks").children);
+  blocks.forEach((block,index)=>{
+    const number=block.querySelector('.material-plant-number');if(number)number.textContent=String(index+1);
+    const remove=block.querySelector('[data-remove-material-color]');if(remove)remove.hidden=blocks.length===1;
+  });
+}
+function resetMaterialPlantFormat(){
+  $("materialPlantColorBlocks").innerHTML='';materialPlantBlockSequence=0;createMaterialPlantColorBlock();
+  renderMaterialPlantPreview();
+}
+$("materialPlantColorBlocks").addEventListener("change",event=>{
+  const select=event.target.closest('[data-material-ref-count]');if(!select)return;
+  const block=select.closest('[data-color-block]');
+  const values=Array.from(block.querySelectorAll('[data-material-reference]')).map(input=>input.value);
+  block.querySelector('[data-material-reference-fields]').innerHTML=materialPlantReferenceInputs(Number(select.value),values);
+  renderMaterialPlantPreview();
+});
+$("materialPlantColorBlocks").addEventListener("click",event=>{
+  const remove=event.target.closest('[data-remove-material-color]');if(!remove)return;
+  remove.closest('[data-color-block]').remove();refreshMaterialPlantBlockControls();renderMaterialPlantPreview();
+});
+$("materialPlantColorBlocks").addEventListener("input",event=>{
+  if(event.target.matches('[data-material-color],[data-material-reference]'))renderMaterialPlantPreview();
+});
+$("addMaterialPlantColor").addEventListener("click",createMaterialPlantColorBlock);
+function collectMaterialPlantData(){
+  const blocks=Array.from($("materialPlantColorBlocks").querySelectorAll('[data-color-block]'));
+  if(!blocks.length)throw Error('Agrega al menos un color.');
+  return blocks.map((block,index)=>{
+    const color=block.querySelector('[data-material-color]').value.trim();
+    if(!color)throw Error(`Escribe el color del bloque ${index+1}.`);
+    const refs=Array.from(block.querySelectorAll('[data-material-reference]')).map(input=>input.value.trim());
+    if(refs.some(value=>!value))throw Error(`Completa todas las referencias del color ${color}.`);
+    if(refs.length<1||refs.length>4)throw Error(`El color ${color} debe tener entre 1 y 4 referencias.`);
+    return {color,references:refs};
+  });
+}
+
+function renderMaterialPlantPreview(){
+  const preview=$("materialPlantExcelPreview");if(!preview)return;
+  const blocks=Array.from($("materialPlantColorBlocks")?.querySelectorAll('[data-color-block]')||[]);
+  const groups=blocks.map(block=>({
+    color:block.querySelector('[data-material-color]')?.value.trim()||'',
+    references:Array.from(block.querySelectorAll('[data-material-reference]')).map(input=>input.value.trim())
+  }));
+  let rows='';
+  groups.forEach(group=>{
+    const refs=group.references.length?group.references:[''];
+    refs.forEach((reference,index)=>{
+      rows+=`<tr>${index===0?`<th class="preview-color-cell" rowspan="${refs.length}">${escapeHtml(group.color||'')}</th>`:''}<td class="preview-reference-cell">${escapeHtml(reference)}</td><td class="preview-quantity-cell" colspan="4"></td></tr>`;
+    });
+  });
+  preview.innerHTML=`
+    <table class="material-preview-meta"><tbody><tr><th colspan="2">ULTIMA ACTUALIZACIÓN</th><th colspan="2">FECHA</th></tr><tr><td colspan="2"></td><td colspan="2"></td></tr></tbody></table>
+    <table class="material-preview-table"><colgroup><col class="preview-col-color"><col class="preview-col-reference"><col span="4"></colgroup><thead><tr><th class="preview-title" colspan="6">MATERIAL</th></tr><tr><th>COLOR</th><th>REFERENCIA</th><th colspan="4">CANTIDAD</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function materialPlantCell(ws,address,value,style){ws[address]={t:'s',v:value??'',s:style};}
+function buildMaterialPlantWorkbook(groups){
+  if(!window.XLSX)throw Error('No está disponible la herramienta Excel.');
+  const wb=XLSX.utils.book_new();
+  const ws={};
+  const black='000000',white='FFFFFF',cream='FFF0C9';
+  const border=(weight='medium')=>({top:{style:weight,color:{rgb:black}},bottom:{style:weight,color:{rgb:black}},left:{style:weight,color:{rgb:black}},right:{style:weight,color:{rgb:black}}});
+  const baseFont={name:'Arial',sz:11,color:{rgb:black}};
+  const centered={horizontal:'center',vertical:'center',wrapText:true};
+  const titleStyle={font:{...baseFont,sz:16,bold:true},fill:{patternType:'solid',fgColor:{rgb:cream}},alignment:centered,border:border('medium')};
+  const headerStyle={font:{...baseFont,bold:true},alignment:centered,border:border('medium'),fill:{patternType:'solid',fgColor:{rgb:white}}};
+  const labelStyle={font:{...baseFont,bold:true},alignment:centered,border:border('medium')};
+  const colorStyle={font:{...baseFont,bold:true},alignment:centered,border:border('medium')};
+  const refStyle={font:{...baseFont,bold:true},alignment:centered,border:border('medium')};
+  const quantityStyle={font:baseFont,alignment:centered,border:border('medium')};
+  // Encabezado superior y título.
+  materialPlantCell(ws,'A1','ULTIMA ACTUALIZACIÓN',labelStyle);
+  materialPlantCell(ws,'B1','',labelStyle);
+  materialPlantCell(ws,'C1','FECHA',labelStyle);
+  materialPlantCell(ws,'D1','',labelStyle);
+  for(let c=0;c<6;c++)materialPlantCell(ws,`${XLSX.utils.encode_col(c)}3`,'',titleStyle);
+  materialPlantCell(ws,'A3','MATERIAL',titleStyle);
+  ['A4','B4','C4','D4','E4','F4'].forEach(cell=>materialPlantCell(ws,cell,'',headerStyle));
+  materialPlantCell(ws,'A4','COLOR',headerStyle);materialPlantCell(ws,'B4','REFERENCIA',headerStyle);materialPlantCell(ws,'C4','CANTIDAD',headerStyle);
+  const merges=[{s:{r:0,c:0},e:{r:0,c:1}},{s:{r:0,c:2},e:{r:0,c:3}},{s:{r:2,c:0},e:{r:2,c:5}},{s:{r:3,c:2},e:{r:3,c:5}}];
+  let row=4;
+  groups.forEach(group=>{
+    const start=row;
+    group.references.forEach(reference=>{
+      const r=row+1;
+      materialPlantCell(ws,`A${r}`,'',colorStyle);
+      materialPlantCell(ws,`B${r}`,reference,refStyle);
+      for(let c=2;c<=5;c++)materialPlantCell(ws,`${XLSX.utils.encode_col(c)}${r}`,'',quantityStyle);
+      merges.push({s:{r:row,c:2},e:{r:row,c:5}});
+      row++;
+    });
+    // La celda COLOR se combina exactamente sobre las filas de las referencias seleccionadas.
+    if(group.references.length>1)merges.push({s:{r:start,c:0},e:{r:row-1,c:0}});
+    materialPlantCell(ws,`A${start+1}`,group.color,colorStyle);
+  });
+  ws['!merges']=merges;
+  ws['!ref']=`A1:F${row}`;
+  ws['!cols']=[{wch:18},{wch:18},{wch:15},{wch:15},{wch:15},{wch:15}];
+  ws['!rows']=[{hpt:25},{hpt:10},{hpt:36},{hpt:25},...Array.from({length:row-4},()=>({hpt:31}))];
+  ws['!pageSetup']={orientation:'portrait',paperSize:9,fitToWidth:1,fitToHeight:0};
+  ws['!margins']={left:0.3,right:0.3,top:0.45,bottom:0.45,header:0.2,footer:0.2};
+  ws['!printOptions']={horizontalCentered:true};
+  XLSX.utils.book_append_sheet(wb,ws,'MATERIAL - PLANTA');
+  return wb;
+}
+$("downloadMaterialPlantExcel").addEventListener("click",()=>{
+  const button=$("downloadMaterialPlantExcel"),original=button.textContent;
+  try{
+    const groups=collectMaterialPlantData();button.disabled=true;button.textContent='Preparando Excel…';
+    const wb=buildMaterialPlantWorkbook(groups);
+    writeProductionExcel(wb,`Formato Material - Planta - ${new Date().toISOString().slice(0,10)}.xlsx`,{cellStyles:true});
+  }catch(error){alert(error.message||'No se pudo generar el formato Material - Planta.');}
+  finally{button.disabled=false;button.textContent=original;}
+}
+);
 function setCell(ws,cell,value){const old=ws[cell]||{};ws[cell]={...old,t:typeof value==="number"?"n":"s",v:value};}
 async function buildBlankAreaWorkbook(d,area){
   if(!window.XLSX)throw Error("No está disponible la herramienta Excel");
@@ -787,26 +987,8 @@ async function buildBlankAreaWorkbook(d,area){
   return wb;
 }
 async function downloadBlankAreaExcel(d,area){const wb=await buildBlankAreaWorkbook(d,area);const meta=BLANK_FORMATS.find(x=>x[0]===area);const formatName=meta[1].replace(/^\d+\.\s*/,"");writeProductionExcel(wb,formatDownloadName(d.reference,d.lot,formatName),{cellStyles:true});}
-let blankPreviewProgram=null,blankPreviewArea=null;
-async function openBlankPreview(program,area){
-  const meta=BLANK_FORMATS.find(x=>x[0]===area);if(!meta)throw Error("Formato no válido");
-  $("blankPreviewTitle").textContent=meta[1];
-  $("blankPreviewSubtitle").textContent=`${program.reference} · Lote ${program.lot}`;
-  $("blankPreviewContent").innerHTML='<p class="muted">Preparando vista previa…</p>';
-  blankPreviewProgram=program;blankPreviewArea=area;
-  $("blankPreviewModal").hidden=false;document.body.classList.add("modal-open");
-  const wb=await buildBlankAreaWorkbook(program,area);const ws=wb.Sheets[wb.SheetNames[0]];
-  const html=XLSX.utils.sheet_to_html(ws,{header:"",footer:"",editable:false});
-  $("blankPreviewContent").innerHTML=html;
-  const table=$("blankPreviewContent").querySelector("table");if(table)table.classList.add("preview-sheet-table");
-}
-function closeBlankPreview(){$("blankPreviewModal").hidden=true;document.body.classList.remove("modal-open");$("blankPreviewContent").innerHTML="";blankPreviewProgram=null;blankPreviewArea=null;}
-$("closeBlankPreview").addEventListener("click",closeBlankPreview);
-$("blankPreviewModal").addEventListener("click",e=>{if(e.target.id==="blankPreviewModal")closeBlankPreview();});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("blankPreviewModal").hidden)closeBlankPreview();});
-$("downloadFromPreview").addEventListener("click",()=>{if(blankPreviewProgram&&blankPreviewArea)downloadBlankAreaExcel(blankPreviewProgram,blankPreviewArea).catch(err=>{console.error(err);alert("No se pudo generar el formato.");});});
-$("blankLotSearch").addEventListener("input",renderBlankFormats);
 $("blankFormatsBack").addEventListener("click",showHome);
+resetMaterialPlantFormat();
 
 // ÁREAS DE PRODUCCIÓN: primera etapa de navegación por lote y despliegue de formatos.
 const AREA_FORMAT_NAMES = Object.fromEntries(FORMAT_OPTIONS);
@@ -1567,8 +1749,22 @@ function getOperariosData(){try{return JSON.parse(localStorage.getItem(OPERARIOS
 function saveOperariosData(data){localStorage.setItem(OPERARIOS_KEY,JSON.stringify(data))}
 function programSizes(p){return String(p.sizes||"").split(/[,;\s]+/).map(x=>x.trim()).filter(Boolean)}
 function ensureOperariosLot(p){const data=getOperariosData();if(!data[p.id])data[p.id]={reference:p.reference,lot:p.lot,entries:[]};else{data[p.id].reference=p.reference;data[p.id].lot=p.lot;}saveOperariosData(data)}
-function renderOperariosLots(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));const data=getOperariosData();$("operariosLotList").innerHTML=lots.length?lots.map(p=>{const count=(data[p.id]?.entries||[]).length;return `<button class="operarios-lot-row" type="button" data-operarios-lot="${escapeHtml(p.id)}"><span><strong>${escapeHtml(p.reference)} - ${escapeHtml(p.lot)}</strong><small>${escapeHtml(programSizes(p).join(", ")||"Sin tallas") } · ${(p.colors||[]).length} colores · ${count} registro(s)</small></span><span class="button small-button">Abrir registro →</span></button>`}).join(""):'<div class="empty-lots"><strong>Aún no hay programaciones</strong><span>Primero crea y guarda un lote en Programación.</span></div>';$("operariosLotList").querySelectorAll("[data-operarios-lot]").forEach(b=>b.addEventListener("click",()=>openOperariosLot(b.dataset.operariosLot)));}
-function openOperariosLot(id){const p=getPrograms().find(x=>x.id===id);if(!p)return;ensureOperariosLot(p);activeOperariosProgramId=id;const detail=$("operariosDetail");detail.hidden=false;const sizes=programSizes(p),colors=(p.colors||[]).map(c=>c.name).filter(Boolean);detail.innerHTML=`<div class="operarios-detail-head"><div><p class="eyebrow">${escapeHtml(p.reference)}</p><h2>LOTE ${escapeHtml(p.lot)}</h2><p class="muted">Tallas: ${escapeHtml(sizes.join(", ")||"No definidas")} · Colores: ${escapeHtml(colors.join(", ")||"No definidos")}</p></div><button class="button secondary small-button" id="closeOperariosLot">Cerrar</button></div>
+function renderOperariosLots(){
+  const list=$("operariosLotList");
+  const detail=$("operariosDetail");
+  const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));
+  const data=getOperariosData();
+  list.innerHTML=lots.length?lots.map(p=>{const count=(data[p.id]?.entries||[]).length;return `<button class="operarios-lot-row" type="button" data-operarios-lot="${escapeHtml(p.id)}"><span><strong>${escapeHtml(p.reference)} - ${escapeHtml(p.lot)}</strong><small>${escapeHtml(programSizes(p).join(", ")||"Sin tallas") } · ${(p.colors||[]).length} colores · ${count} registro(s)</small></span><span class="button small-button">Abrir registro →</span></button>`}).join(""):'<div class="empty-lots"><strong>Aún no hay programaciones</strong><span>Primero crea y guarda un lote en Programación.</span></div>';
+  list.querySelectorAll("[data-operarios-lot]").forEach(b=>b.addEventListener("click",()=>openOperariosLot(b.dataset.operariosLot)));
+  if(activeOperariosProgramId){
+    const activeButton=[...list.querySelectorAll("[data-operarios-lot]")].find(b=>b.dataset.operariosLot===activeOperariosProgramId);
+    if(activeButton){activeButton.insertAdjacentElement("afterend",detail);}
+    else{activeOperariosProgramId=null;list.insertAdjacentElement("afterend",detail);detail.hidden=true;}
+  }else{
+    list.insertAdjacentElement("afterend",detail);
+  }
+}
+function openOperariosLot(id){const p=getPrograms().find(x=>x.id===id);if(!p)return;ensureOperariosLot(p);activeOperariosProgramId=id;renderOperariosLots();const detail=$("operariosDetail");detail.hidden=false;const sizes=programSizes(p),colors=(p.colors||[]).map(c=>c.name).filter(Boolean);detail.innerHTML=`<div class="operarios-detail-head"><div><p class="eyebrow">${escapeHtml(p.reference)}</p><h2>LOTE ${escapeHtml(p.lot)}</h2><p class="muted">Tallas: ${escapeHtml(sizes.join(", ")||"No definidas")} · Colores: ${escapeHtml(colors.join(", ")||"No definidos")}</p></div><button class="button secondary small-button" id="closeOperariosLot">Cerrar</button></div>
 <div class="operarios-form"><h3>Agregar operario a la tabla</h3><div class="operarios-fields"><label>Fecha<input type="date" id="opDate" value="${new Date().toISOString().slice(0,10)}"></label><label>Turno<select id="opShift"><option>MAÑANA</option><option>TARDE</option><option>NOCHE</option></select></label><label>Color<select id="opColor">${colors.map(c=>`<option>${escapeHtml(c)}</option>`).join("")}</select></label><label class="operator-name-field">Nombre del operario<input id="opName" type="text" placeholder="Nombre y apellido" autocomplete="off"></label></div>
 <div class="table-scroll"><table class="operarios-input-table"><thead><tr><th>Talla</th><th>Inyectadas (INT)</th><th>Malas</th><th>Buenas (auto.)</th></tr></thead><tbody id="operariosSizeInputs">${sizes.map((z,i)=>`<tr data-size-row="${escapeHtml(z)}"><th>${escapeHtml(z)}</th><td><input type="number" min="0" step="1" value="0" data-size="${escapeHtml(z)}" data-kind="injected"></td><td><input type="number" min="0" step="1" value="0" data-size="${escapeHtml(z)}" data-kind="bad"></td><td class="good-value" data-good="${escapeHtml(z)}">0</td></tr>`).join("")}</tbody></table></div>
 <div class="operarios-form-actions"><button class="button primary" id="addOperarioEntry" type="button">＋ Agregar operario a la tabla</button><button class="button secondary" id="clearOperarioForm" type="button">Limpiar campos</button></div><p class="library-footnote">Las buenas se calculan automáticamente: inyectadas menos malas. Las cantidades malas no pueden superar las inyectadas.</p></div>
@@ -1585,7 +1781,7 @@ const persistOperariosDraft=()=>{const quantities={};sizes.forEach(size=>{const 
 ["opDate","opShift","opColor","opName"].forEach(fieldId=>$(fieldId).addEventListener("input",persistOperariosDraft));
 ["opDate","opShift","opColor"].forEach(fieldId=>$(fieldId).addEventListener("change",persistOperariosDraft));
 $("operariosSizeInputs").addEventListener("input",persistOperariosDraft);
-$("closeOperariosLot").addEventListener("click",()=>{detail.hidden=true;activeOperariosProgramId=null;});
+$("closeOperariosLot").addEventListener("click",()=>{detail.hidden=true;activeOperariosProgramId=null;renderOperariosLots();});
 $("operariosSizeInputs").addEventListener("input",e=>{const el=e.target;if(!el.matches("input"))return;const size=el.dataset.size;const row=el.closest("tr");const iny=Number(row.querySelector('[data-kind="injected"]').value)||0;const bad=Number(row.querySelector('[data-kind="bad"]').value)||0;row.querySelector(`[data-good="${CSS.escape(size)}"]`).textContent=Math.max(0,iny-bad);});
 $("addOperarioEntry").addEventListener("click",addOperarioEntry);$("clearOperarioForm").addEventListener("click",clearOperarioForm);$("clearOperariosEntries").addEventListener("click",clearOperariosEntries);$("downloadOperariosExcel").addEventListener("click",()=>downloadOperariosExcel(p).catch(e=>{console.error(e);alert("No se pudo generar el Excel. Revisa la plantilla y vuelve a intentar.")}));renderOperariosEntries(p);
 }
@@ -1669,8 +1865,33 @@ const INVENTORY_MOVEMENTS = "inventario_cajas_movimientos";
 const INVENTORY_META_COLLECTION = "inventario_cajas_meta";
 const INVENTORY_META_ID = "estado";
 const INVENTORY_GROUPS = ["BABY", "NIÑO", "JUVENIL", "DAMA", "HOMBRE"];
+// Grupos usados únicamente para administrar referencias. Los subgrupos I18/I19
+// conservan category="HOMBRE" para no alterar la tabla principal del inventario.
+const INVENTORY_REFERENCE_GROUPS = [
+  ...INVENTORY_GROUPS,
+  "I18 AZUL", "I18 BLANCO", "I18 NEGRO", "I19 BLANCO", "I19 NEGRO"
+];
+const INVENTORY_SUBGROUPS = new Set([
+  "I18 AZUL", "I18 BLANCO", "I18 NEGRO", "I19 BLANCO", "I19 NEGRO"
+]);
 // Referencias que representan el encabezado de un producto, no una existencia por talla.
 const INVENTORY_PRODUCT_HEADERS = new Set(["I18 A", "I18 BL", "I18 NE", "I19 BL", "I19 NE"]);
+
+function inventoryReferenceGroup(item) {
+  if (INVENTORY_SUBGROUPS.has(item.referenceGroup)) return item.referenceGroup;
+  // Compatibilidad con referencias antiguas que todavía no tengan referenceGroup.
+  return inventorySubgroupForReference(item.reference) || item.category;
+}
+
+function inventorySubgroupForReference(reference) {
+  const value = String(reference || "").trim().toLocaleUpperCase("es");
+  if (/^I18 A(?:\s|$)/.test(value)) return "I18 AZUL";
+  if (/^I18 BL(?:\s|$)/.test(value)) return "I18 BLANCO";
+  if (/^I18 NE(?:\s|$)/.test(value)) return "I18 NEGRO";
+  if (/^I19 BL(?:\s|$)/.test(value)) return "I19 BLANCO";
+  if (/^I19 NE(?:\s|$)/.test(value)) return "I19 NEGRO";
+  return null;
+}
 let inventoryItems = [];
 let inventoryUnsubscribe = null;
 let inventoryReady = false;
@@ -1707,18 +1928,21 @@ function setInventoryStatus(message, state="info") {
 function renderInventoryTable() {
   const body = $("inventoryTableBody");
   let number = 0, total = 0;
-  const html = INVENTORY_GROUPS.map(group => {
-    const rows = inventoryItems.filter(item => item.category === group && item.active !== false).sort((a, b) => inventoryGroupReferenceCompare(a, b, group));
+  const html = INVENTORY_REFERENCE_GROUPS.map(group => {
+    const rows = inventoryItems
+      .filter(item => inventoryReferenceGroup(item) === group && item.active !== false)
+      .sort((a, b) => inventoryReferenceCompare(a, b));
     if (!rows.length) return "";
     const groupRows = rows.map(item => {
-      if (INVENTORY_PRODUCT_HEADERS.has(item.reference.trim().toLocaleUpperCase("es"))) {
-        return `<tr class="inventory-group-row inventory-product-header"><th colspan="3">${inventoryEscape(item.reference)}</th></tr>`;
-      }
+      // Las referencias base (I18 A, I18 BL, etc.) son encabezados técnicos:
+      // el nombre visible del bloque ahora es el grupo independiente.
+      if (INVENTORY_PRODUCT_HEADERS.has(item.reference.trim().toLocaleUpperCase("es"))) return "";
       number++;
       const quantity = Number(item.quantity || 0);
       total += quantity;
       return `<tr><td>${number}</td><td>${inventoryEscape(item.reference)}</td><td class="inventory-quantity">${quantity.toLocaleString("es-CO")}</td></tr>`;
     }).join("");
+    if (!groupRows) return "";
     return `<tr class="inventory-group-row"><th colspan="3">${inventoryEscape(group)}</th></tr>${groupRows}`;
   }).join("");
   body.innerHTML = html || '<tr><td colspan="3" class="inventory-empty">No hay referencias registradas.</td></tr>';
@@ -1743,18 +1967,15 @@ async function downloadInventoryExcel() {
     const rows = [["INVENTARIO DE CAJAS"], ["Última actualización", $("inventoryLastUser").textContent, "Fecha", $("inventoryLastDate").textContent], [], ["N.º", "REFERENCIA", "CANTIDAD"]];
     let number = 0;
     let total = 0;
-    INVENTORY_GROUPS.forEach(group => {
+    INVENTORY_REFERENCE_GROUPS.forEach(group => {
       const items = inventoryItems
-        .filter(item => item.category === group && item.active !== false)
-        .sort((a, b) => inventoryGroupReferenceCompare(a, b, group));
-      if (!items.length) return;
+        .filter(item => inventoryReferenceGroup(item) === group && item.active !== false)
+        .sort((a, b) => inventoryReferenceCompare(a, b));
+      const details = items.filter(item => !INVENTORY_PRODUCT_HEADERS.has(String(item.reference || "").trim().toLocaleUpperCase("es")));
+      if (!details.length) return;
       rows.push([group]);
-      items.forEach(item => {
+      details.forEach(item => {
         const reference = String(item.reference || "").trim();
-        if (INVENTORY_PRODUCT_HEADERS.has(reference.toLocaleUpperCase("es"))) {
-          rows.push([reference]);
-          return;
-        }
         number += 1;
         const quantity = Number(item.quantity || 0);
         total += quantity;
@@ -1803,10 +2024,12 @@ async function downloadInventoryExcel() {
 function renderInventoryReferenceManager() {
   const box = $("inventoryReferenceManager");
   if (!box) return;
-  const active = inventoryItems.filter(x => x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryGroupReferenceCompare(a,b,a.category));
+  const active = inventoryItems
+    .filter(x => x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es")))
+    .sort((a,b) => INVENTORY_REFERENCE_GROUPS.indexOf(inventoryReferenceGroup(a)) - INVENTORY_REFERENCE_GROUPS.indexOf(inventoryReferenceGroup(b)) || inventoryReferenceCompare(a,b));
   $("inventoryReferenceCount").textContent = `${active.length} referencias`;
-  box.innerHTML = INVENTORY_GROUPS.map(group => {
-    const rows = active.filter(x=>x.category===group);
+  box.innerHTML = INVENTORY_REFERENCE_GROUPS.map(group => {
+    const rows = active.filter(x => inventoryReferenceGroup(x) === group);
     if (!rows.length) return "";
     return `<div class="inventory-manager-group"><strong>${inventoryEscape(group)}</strong>${rows.map(item=>`<div class="inventory-manager-row"><span>${inventoryEscape(item.reference)}</span><button type="button" class="inventory-remove-reference" data-remove-inventory="${inventoryEscape(item.id)}" aria-label="Retirar ${inventoryEscape(item.reference)}">Retirar</button></div>`).join("")}</div>`;
   }).join("") || '<p class="inventory-empty">No hay referencias activas.</p>';
@@ -1819,8 +2042,8 @@ function refreshInventoryReferenceSelect() {
   const select = $("inventoryReferenceSelect");
   if (!select) return;
   const current = select.value;
-  const active = inventoryItems.filter(x=>x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryGroupReferenceCompare(a,b,a.category));
-  select.innerHTML = '<option value="">Selecciona una referencia</option>' + active.map(item=>`<option value="${inventoryEscape(item.id)}">${inventoryEscape(item.category)} · ${inventoryEscape(item.reference)}</option>`).join("");
+  const active = inventoryItems.filter(x=>x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_REFERENCE_GROUPS.indexOf(inventoryReferenceGroup(a))-INVENTORY_REFERENCE_GROUPS.indexOf(inventoryReferenceGroup(b)) || inventoryReferenceCompare(a,b));
+  select.innerHTML = '<option value="">Selecciona una referencia</option>' + active.map(item=>`<option value="${inventoryEscape(item.id)}">${inventoryEscape(inventoryReferenceGroup(item))} · ${inventoryEscape(item.reference)}</option>`).join("");
   if (active.some(x=>x.id===current)) select.value=current;
   updateInventoryCalculation();
 }
@@ -1859,6 +2082,22 @@ async function seedInventoryIfEmpty() {
   });
   await batch.commit();
 }
+
+async function migrateInventoryReferenceGroups() {
+  // Solo administrador/supervisor pueden cambiar metadatos de las referencias.
+  if (!canOperateProduction()) return;
+  const snapshot = await getDocs(collection(db, INVENTORY_COLLECTION));
+  const changes = snapshot.docs
+    .map(snapshotDoc => ({snapshotDoc, subgroup: inventorySubgroupForReference(snapshotDoc.data().reference)}))
+    .filter(({snapshotDoc, subgroup}) => subgroup && snapshotDoc.data().category === "HOMBRE" && snapshotDoc.data().referenceGroup !== subgroup);
+  if (!changes.length) return;
+
+  const batch = writeBatch(db);
+  changes.forEach(({snapshotDoc, subgroup}) => {
+    batch.set(snapshotDoc.ref, {referenceGroup: subgroup}, {merge: true});
+  });
+  await batch.commit();
+}
 function startInventory() {
   if (inventoryUnsubscribe) inventoryUnsubscribe();
   inventoryReady = false;
@@ -1866,7 +2105,8 @@ function startInventory() {
   $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">Conectando con Firebase…</td></tr>';
   // La cuenta de inventario nunca inicializa ni crea referencias; solo consulta las existentes.
   const prepareInventory = isInventoryOnlyUser() ? Promise.resolve() : seedInventoryIfEmpty();
-  prepareInventory.then(() => {
+  prepareInventory.then(async () => {
+    await migrateInventoryReferenceGroups();
     inventoryUnsubscribe = onSnapshot(collection(db, INVENTORY_COLLECTION), snapshot => {
       inventoryItems = snapshot.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.active!==false);
       inventoryReady = true;
@@ -1888,7 +2128,7 @@ async function removeInventoryReference(id) {
   if (isInventoryOnlyUser()) { alert("Tu usuario no puede agregar, retirar ni administrar referencias."); return; }
   const item = inventoryItems.find(x=>x.id===id);
   if (!item) return;
-  if (!confirm(`¿Retirar "${item.reference}" del grupo ${item.category}? Su historial de movimientos se conservará.`)) return;
+  if (!confirm(`¿Retirar "${item.reference}" del grupo ${inventoryReferenceGroup(item)}? Su historial de movimientos se conservará.`)) return;
   try {
     await setDoc(doc(db, INVENTORY_COLLECTION, id), {active:false, updatedAt:serverTimestamp()}, {merge:true});
     await addDoc(collection(db, INVENTORY_MOVEMENTS), {referenceId:id, reference:item.reference, category:item.category, type:"retirar_referencia", user:auth.currentUser?.email||"Usuario", createdAt:serverTimestamp()});
@@ -1897,7 +2137,7 @@ async function removeInventoryReference(id) {
     console.error(error); alert("No se pudo retirar la referencia. Verifica los permisos de Firestore.");
   }
 }
-$("openReferencesButton").addEventListener("click", () => { if (isInventoryOnlyUser()) return; $("newInventoryCategory").innerHTML=INVENTORY_GROUPS.map(x=>`<option value="${inventoryEscape(x)}">${inventoryEscape(x)}</option>`).join(""); renderInventoryReferenceManager(); openInventoryModal("referencesModal"); });
+$("openReferencesButton").addEventListener("click", () => { if (isInventoryOnlyUser()) return; $("newInventoryCategory").innerHTML=INVENTORY_REFERENCE_GROUPS.map(x=>`<option value="${inventoryEscape(x)}">${inventoryEscape(x)}</option>`).join(""); renderInventoryReferenceManager(); openInventoryModal("referencesModal"); });
 $("openQuantityButton").addEventListener("click", () => { $("inventoryQuantityForm").reset(); refreshInventoryReferenceSelect(); updateInventoryCalculation(); openInventoryModal("quantityModal"); });
 $("downloadInventoryExcelButton").addEventListener("click", downloadInventoryExcel);
 document.querySelectorAll("[data-close-inventory-modal]").forEach(button=>button.addEventListener("click",()=>closeInventoryModal(button.dataset.closeInventoryModal)));
@@ -1905,13 +2145,15 @@ document.querySelectorAll(".inventory-modal-backdrop").forEach(backdrop=>backdro
 $("addInventoryReferenceForm").addEventListener("submit", async event => {
   event.preventDefault();
   if (isInventoryOnlyUser()) { alert("Tu usuario no puede agregar ni administrar referencias."); return; }
-  const category=$("newInventoryCategory").value;
+  const selectedGroup=$("newInventoryCategory").value;
+  const category=INVENTORY_SUBGROUPS.has(selectedGroup) ? "HOMBRE" : selectedGroup;
+  const referenceGroup=selectedGroup;
   const reference=$("newInventoryReference").value.trim().replace(/\s+/g," ");
   if(!reference) return;
-  if(inventoryItems.some(x=>x.active!==false && x.category===category && x.reference.toLocaleLowerCase("es")===reference.toLocaleLowerCase("es"))) { alert("Esa referencia ya existe en el grupo seleccionado."); return; }
+  if(inventoryItems.some(x=>x.active!==false && inventoryReferenceGroup(x)===referenceGroup && x.reference.toLocaleLowerCase("es")===reference.toLocaleLowerCase("es"))) { alert("Esa referencia ya existe en el grupo seleccionado."); return; }
   const id=inventoryId(category,reference);
   try {
-    await setDoc(doc(db,INVENTORY_COLLECTION,id),{reference,category,quantity:0,sort:Date.now(),active:true,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),createdBy:auth.currentUser?.email||"Usuario"});
+    await setDoc(doc(db,INVENTORY_COLLECTION,id),{reference,category,referenceGroup,quantity:0,sort:Date.now(),active:true,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),createdBy:auth.currentUser?.email||"Usuario"});
     await addDoc(collection(db,INVENTORY_MOVEMENTS),{referenceId:id,reference,category,type:"agregar_referencia",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
     await setDoc(doc(db,INVENTORY_META_COLLECTION,INVENTORY_META_ID),{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
     $("newInventoryReference").value="";

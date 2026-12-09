@@ -1684,6 +1684,15 @@ function inventoryReferenceCompare(a, b) {
   // Orden alfanumérico natural: B16 queda entre B15 y B32.
   return String(a.reference || "").localeCompare(String(b.reference || ""), "es", { numeric: true, sensitivity: "base", ignorePunctuation: false });
 }
+function inventoryGroupReferenceCompare(a, b, group) {
+  // En HOMBRE, mostrar primero todas las referencias M y después las demás (I18/I19).
+  if (group === "HOMBRE") {
+    const aIsM = /^M/i.test(String(a.reference || "").trim());
+    const bIsM = /^M/i.test(String(b.reference || "").trim());
+    if (aIsM !== bIsM) return aIsM ? -1 : 1;
+  }
+  return inventoryReferenceCompare(a, b);
+}
 function inventoryEscape(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function inventoryDate(value) {
   if (!value) return "—";
@@ -1699,7 +1708,7 @@ function renderInventoryTable() {
   const body = $("inventoryTableBody");
   let number = 0, total = 0;
   const html = INVENTORY_GROUPS.map(group => {
-    const rows = inventoryItems.filter(item => item.category === group && item.active !== false).sort(inventoryReferenceCompare);
+    const rows = inventoryItems.filter(item => item.category === group && item.active !== false).sort((a, b) => inventoryGroupReferenceCompare(a, b, group));
     if (!rows.length) return "";
     const groupRows = rows.map(item => {
       if (INVENTORY_PRODUCT_HEADERS.has(item.reference.trim().toLocaleUpperCase("es"))) {
@@ -1737,7 +1746,7 @@ async function downloadInventoryExcel() {
     INVENTORY_GROUPS.forEach(group => {
       const items = inventoryItems
         .filter(item => item.category === group && item.active !== false)
-        .sort(inventoryReferenceCompare);
+        .sort((a, b) => inventoryGroupReferenceCompare(a, b, group));
       if (!items.length) return;
       rows.push([group]);
       items.forEach(item => {
@@ -1794,7 +1803,7 @@ async function downloadInventoryExcel() {
 function renderInventoryReferenceManager() {
   const box = $("inventoryReferenceManager");
   if (!box) return;
-  const active = inventoryItems.filter(x => x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryReferenceCompare(a,b));
+  const active = inventoryItems.filter(x => x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryGroupReferenceCompare(a,b,a.category));
   $("inventoryReferenceCount").textContent = `${active.length} referencias`;
   box.innerHTML = INVENTORY_GROUPS.map(group => {
     const rows = active.filter(x=>x.category===group);
@@ -1810,7 +1819,7 @@ function refreshInventoryReferenceSelect() {
   const select = $("inventoryReferenceSelect");
   if (!select) return;
   const current = select.value;
-  const active = inventoryItems.filter(x=>x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryReferenceCompare(a,b));
+  const active = inventoryItems.filter(x=>x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_GROUPS.indexOf(a.category)-INVENTORY_GROUPS.indexOf(b.category) || inventoryGroupReferenceCompare(a,b,a.category));
   select.innerHTML = '<option value="">Selecciona una referencia</option>' + active.map(item=>`<option value="${inventoryEscape(item.id)}">${inventoryEscape(item.category)} · ${inventoryEscape(item.reference)}</option>`).join("");
   if (active.some(x=>x.id===current)) select.value=current;
   updateInventoryCalculation();

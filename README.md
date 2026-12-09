@@ -53,3 +53,5 @@ Las referencias I18 A, I18 BL, I18 NE, I19 BL e I19 NE se muestran como encabeza
 - La sincronización requiere conexión a internet y reglas de Firestore que permitan lectura y escritura a usuarios autenticados en `produccion_compartida`. Si las reglas actuales no permiten esa colección, Firebase mostrará un error y será necesario ajustar las reglas en la consola.
 - La combinación evita sobrescribir lotes distintos guardados desde dispositivos diferentes; para un mismo lote, debe evitarse editar simultáneamente el mismo registro desde dos dispositivos.
 - Antes de usar en producción, importar el respaldo del supervisor desde la pantalla principal y verificar los lotes en más de un dispositivo.
+
+Prueba de actualización de publicación - KROKI.

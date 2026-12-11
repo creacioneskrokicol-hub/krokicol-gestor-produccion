@@ -599,6 +599,7 @@ body.modal-open{overflow:hidden}
 /* Ajuste de portada: cerrar sesión queda debajo de GESTOR INTERNO. */
 .home-intro-brand{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 .home-intro-brand .eyebrow{margin:0}
+.home-intro-top>.home-session-badge{align-self:flex-start;margin-left:auto}
 .home-intro-brand .logout-home{min-height:34px;padding:7px 13px;background:#fff}
 .home-intro-brand .logout-home:hover{background:#edf3ef}
 
@@ -641,6 +642,11 @@ body.modal-open{overflow:hidden}
 
 .inventory-main-table tbody tr.inventory-data-row.inventory-stripe td{background:#f5f6f5}
 .inventory-adjustment-table tbody tr.inventory-adjustment-data-row.inventory-stripe td{background:#f5f6f5}
+
+/* Perfil de consulta: centra los valores cuando los controles + / − están ocultos. */
+.inventory-viewer .material-quantity-cell{display:flex;align-items:center;justify-content:center;gap:0;max-width:none;margin:0 auto}
+.inventory-viewer .material-quantity-cell>strong{display:block;width:100%;text-align:center}
+.inventory-viewer .material-cell-adjust{display:none!important}
 
 /* Ajustes rápidos por celda en Inventario de Material. */
 .material-quantity-cell{display:grid;grid-template-columns:22px minmax(28px,1fr) 22px;align-items:center;justify-content:center;gap:5px;min-height:28px;max-width:112px;margin:0 auto}

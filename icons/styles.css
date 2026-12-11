@@ -599,6 +599,7 @@ body.modal-open{overflow:hidden}
 /* Ajuste de portada: cerrar sesión queda debajo de GESTOR INTERNO. */
 .home-intro-brand{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 .home-intro-brand .eyebrow{margin:0}
+.home-intro-brand .home-session-badge{align-self:flex-start;margin:0}
 .home-intro-brand .logout-home{min-height:34px;padding:7px 13px;background:#fff}
 .home-intro-brand .logout-home:hover{background:#edf3ef}
 

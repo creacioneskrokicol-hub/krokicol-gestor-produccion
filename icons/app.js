@@ -22,15 +22,18 @@ const db = getFirestore(app);
 const ADMIN_UID = "K8NqFswOi2dxfovzQnZ4t7fKosL2";
 const SUPERVISOR_UID = "6ScLcSUflCa00BB99FLeRnMoBVl1";
 const INVENTORY_ONLY_UID = "JjDizJok57dmq1aMhJKiHt5lax72";
+const INVENTORY_VIEWER_EMAIL = "creacioneskrokicol+consultarinventario@gmail.com";
+function isInventoryViewer(user = auth.currentUser) { return !!user && String(user.email || "").toLowerCase() === INVENTORY_VIEWER_EMAIL; }
 function isAdminUser(user = auth.currentUser) { return !!user && user.uid === ADMIN_UID; }
 function isSupervisorUser(user = auth.currentUser) { return !!user && user.uid === SUPERVISOR_UID; }
 function isInventoryOnlyUser(user = auth.currentUser) { return !!user && user.uid === INVENTORY_ONLY_UID; }
 function canOperateProduction(user = auth.currentUser) { return isAdminUser(user) || isSupervisorUser(user); }
-function isAuthorizedUser(user = auth.currentUser) { return canOperateProduction(user) || isInventoryOnlyUser(user); }
+function isAuthorizedUser(user = auth.currentUser) { return canOperateProduction(user) || isInventoryOnlyUser(user) || isInventoryViewer(user); }
 function getSessionRoleLabel(user = auth.currentUser) {
   if (isAdminUser(user)) return "Administrador";
-  if (isSupervisorUser(user)) return "Producción";
+  if (isSupervisorUser(user)) return "Supervisor";
   if (isInventoryOnlyUser(user)) return "Inventario";
+  if (isInventoryViewer(user)) return "Supervisor";
   return "Sin sesión";
 }
 function updateSessionIndicators(user = auth.currentUser) {
@@ -55,14 +58,16 @@ function updateSessionIndicators(user = auth.currentUser) {
     badge.dataset.role = role.toLowerCase();
   });
 }
-function writeProductionExcel(...args) { if (isInventoryOnlyUser()) { alert("Tu perfil solo puede descargar el Excel de Inventario."); return; } return XLSX.writeFile(...args); }
+function writeProductionExcel(...args) { if (isInventoryViewer()) { alert("Tu perfil solo puede consultar los inventarios; no puede descargar Excel."); return; } if (isInventoryOnlyUser()) { alert("Tu perfil solo puede descargar el Excel de Inventario."); return; } return XLSX.writeFile(...args); }
 function applyUserPermissions(user) {
   const inventoryOnly = isInventoryOnlyUser(user);
+  const inventoryViewer = isInventoryViewer(user);
   const admin = isAdminUser(user);
   document.body.classList.toggle("inventory-readonly", inventoryOnly);
+  document.body.classList.toggle("inventory-viewer", inventoryViewer);
   document.querySelectorAll("[data-section]").forEach(button => {
-    // El usuario de inventarios puede consultar todas las secciones.
-    button.hidden = false;
+    const key = button.dataset.section;
+    button.hidden = inventoryViewer && !["inventario", "inventario-material"].includes(key);
   });
   // Todos pueden consultar la biblioteca maestra; solo el administrador la modifica.
   document.querySelectorAll(".formats-guide-section").forEach(section => { section.hidden = false; });
@@ -71,12 +76,16 @@ function applyUserPermissions(user) {
   if (referencesButton) referencesButton.hidden = inventoryOnly;
   const materialReferencesButton = $("openMaterialReferencesButton");
   if (materialReferencesButton) materialReferencesButton.hidden = inventoryOnly;
+  if (inventoryViewer) { document.querySelectorAll(".formats-guide-section, .backup-panel").forEach(el => el.hidden = true); document.querySelectorAll(".lots-quick-access").forEach(el => el.hidden = true); }
   const intro = document.querySelector(".home-intro .muted");
-  if (intro) intro.textContent = inventoryOnly
+  if (intro) intro.textContent = inventoryViewer
+    ? "Acceso de consulta: puedes visualizar Inventario Cajas e Inventario de Material."
+    : inventoryOnly
     ? "Puedes consultar todas las secciones. Solo puedes actualizar las existencias del inventario."
     : admin ? "Acceso de administrador: puedes gestionar toda la aplicación."
     : "Acceso de supervisor: puedes gestionar la operación y los registros.";
   applyInventoryReadOnlyUI();
+  applyInventoryViewerUI();
 }
 
 // Refuerza la vista de solo lectura del usuario de inventarios en pantallas
@@ -123,6 +132,10 @@ function applyInventoryReadOnlyUI() {
 // Segunda barrera: impide las acciones de escritura/descarga aunque se invoquen
 // desde consola o desde un control que se haya renderizado después.
 document.addEventListener("click", event => {
+  if (isInventoryViewer()) {
+    const blocked = event.target.closest("#downloadInventoryExcelButton, #downloadMaterialExcelButton, #openReferencesButton, #openMaterialReferencesButton, [data-remove-inventory], [id*='download' i]");
+    if (blocked) { event.preventDefault(); event.stopImmediatePropagation(); alert("Tu perfil solo puede consultar los inventarios."); return; }
+  }
   if (!isInventoryOnlyUser()) return;
   const target = event.target.closest("a[download], #exportProductionBackup, #importProductionBackup, #addOperarioEntry, #clearOperarioForm, #clearOperariosEntries, #downloadOperariosExcel, #downloadFromPreview, [id^='download-'], [id^='downloadCapellada'], [id^='downloadCorreas'], [id^='downloadPlanta']");
   if (target && !target.closest("#inventoryView, #materialInventoryView")) {
@@ -132,6 +145,26 @@ document.addEventListener("click", event => {
   }
 }, true);
 
+
+
+function applyInventoryViewerUI() {
+  if (!isInventoryViewer()) return;
+  const allowedRoots = ["#inventoryView", "#materialInventoryView"];
+  document.querySelectorAll("[data-section]").forEach(button => {
+    if (!["inventario", "inventario-material"].includes(button.dataset.section)) button.hidden = true;
+  });
+  document.querySelectorAll(".backup-panel, .formats-guide-section, .session-actions").forEach(el => el.hidden = true);
+  document.querySelectorAll("#inventoryView button, #materialInventoryView button").forEach(button => {
+    const label = (button.textContent || "").trim();
+    if (/descargar|exportar|agregar|añadir|eliminar|retirar|modificar|guardar|actualizar|entrada|salida|\+|−|-/i.test(label) || /download|add|remove|edit|save|update|quantity/i.test(button.id)) {
+      button.hidden = true; button.disabled = true;
+    }
+  });
+  document.querySelectorAll("#inventoryView input, #materialInventoryView input, #inventoryView select, #materialInventoryView select, #inventoryView textarea, #materialInventoryView textarea").forEach(el => { el.disabled = true; el.readOnly = true; });
+  document.querySelectorAll('a[download], button[id*="download" i], button[class*="download" i]').forEach(el => { el.hidden = true; el.disabled = true; });
+}
+const inventoryViewerObserver = new MutationObserver(() => applyInventoryViewerUI());
+inventoryViewerObserver.observe(document.documentElement, { childList: true, subtree: true });
 
 const inventoryReadOnlyObserver = new MutationObserver(() => applyInventoryReadOnlyUI());
 inventoryReadOnlyObserver.observe(document.documentElement, { childList: true, subtree: true });
@@ -181,9 +214,12 @@ $("loginForm").addEventListener("submit", async event => {
   try {
     const loginValue = $("loginEmail").value.trim();
     // Alias visible para el usuario restringido; Firebase sigue autenticando con correo/contraseña.
-    const authEmail = loginValue.toLowerCase() === "inventarios.kroki"
+    const normalizedLogin = loginValue.toLocaleLowerCase("es").trim();
+    const authEmail = normalizedLogin === "inventarios.kroki"
       ? "inventarios.kroki@gmail.com"
-      : loginValue;
+      : normalizedLogin === "consultar inventario"
+        ? INVENTORY_VIEWER_EMAIL
+        : loginValue;
     await signInWithEmailAndPassword(auth, authEmail, $("loginPassword").value);
   } catch (error) {
     const messages = {
@@ -225,6 +261,7 @@ function openSection(key, addHistory = true) {
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
   }
+  if (isInventoryViewer() && !["inventario", "inventario-material"].includes(key)) { alert("Tu usuario solo tiene acceso de consulta a los inventarios."); return; }
   if (key === "firma-digital") { hideMainViews(); $("signatureView").hidden = false; openSignatureView(); return; }
   if (key === "lotes") { hideMainViews(); $("lotsView").hidden = false; renderLotsDashboard(false); return; }
   if (key === "operarios") { hideMainViews(); $("operariosView").hidden = false; renderOperariosLots(); return; }
@@ -604,8 +641,10 @@ onAuthStateChanged(auth, user => {
     });
     return;
   }
-  if (user) startProductionSync(user);
+  if (user && !isInventoryViewer(user)) startProductionSync(user);
   else {
+    if (productionUnsubscribe) productionUnsubscribe();
+    productionUnsubscribe = null;
     productionSyncReady = false;
     if (productionUnsubscribe) productionUnsubscribe();
     productionUnsubscribe = null;
@@ -815,6 +854,37 @@ function openProgram(id=null,inline=false){
   $("addColorRow").disabled=!!locked;document.querySelectorAll("[data-remove-color]").forEach(btn=>btn.disabled=!!locked);
   renderSelectedFormatChips();updateReferenceSuggestions();
 }
+function collectMainColorRows(){
+  return [...document.querySelectorAll('#mainColorRows tr')].map((row,i)=>{
+    const value=field=>row.querySelector(`[data-color="${i}"][data-field="${field}"]`)?.value||"";
+    return {name:value("name"),rfe:value("rfe"),mixS:value("mixS"),mixL:value("mixL"),programming:value("programming"),observations:value("observations")};
+  });
+}
+function addColorRow(){
+  const colors=collectMainColorRows();
+  const nextIndex=colors.length+1;
+  const newName=`COLOR ${nextIndex}`;
+  colors.push({name:newName,rfe:"",mixS:"",mixL:"",programming:"",observations:""});
+  // Mantiene alineados los colores de las tablas específicas de cada formato.
+  ["capellada","correas","correasPlastisol"].forEach(area=>{
+    const names=collectAreaColors(area),values=collectAreaValues(area);
+    if(names.length){names.push(newName);values.push("");renderAreaRows(area,names,values);}
+  });
+  renderColorRows(colors);
+}
+function removeColorRow(index){
+  const colors=collectMainColorRows();
+  if(!Number.isInteger(index)||index<0||index>=colors.length)return;
+  if(colors.length<=1){alert("Debe quedar al menos un color.");return;}
+  colors.splice(index,1);
+  // Retira la misma posición en las tablas de Capellada, Correas y Correas Plastisol.
+  ["capellada","correas","correasPlastisol"].forEach(area=>{
+    const names=collectAreaColors(area),values=collectAreaValues(area);
+    if(names.length>index){names.splice(index,1);values.splice(index,1);renderAreaRows(area,names,values);}
+  });
+  renderColorRows(colors);
+}
+
 function renderColorRows(colors){
   const rows = colors?.length ? colors : [{name:"COLOR 1"},{name:"COLOR 2"},{name:"COLOR 3"},{name:"COLOR 4"}];
   $("mainColorRows").innerHTML=rows.map((c,i)=>`<tr>

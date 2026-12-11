@@ -1,4 +1,4 @@
-const CACHE_NAME = "krokicol-pwa-v81-icons";
+const CACHE_NAME = "krokicol-pwa-v69";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -40,21 +40,34 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Primero intenta obtener la versión publicada; usa caché solo sin conexión.
+  // Caché primero: la interfaz abre de inmediato en móviles.
+  // La versión publicada se consulta en segundo plano y queda lista
+  // para la siguiente carga, sin bloquear la pantalla actual.
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request);
+
+    const updateCache = fetch(request, { cache: "no-store" })
+      .then(response => {
+        if (response && response.ok) {
+          return cache.put(request, response.clone()).then(() => response);
+        }
+        return response;
+      });
+
+    if (cached) {
+      event.waitUntil(updateCache.catch(() => {}));
+      return cached;
+    }
+
     try {
-      const response = await fetch(request, { cache: "no-store" });
-      if (response && response.ok) {
-        await cache.put(request, response.clone());
-      }
+      const response = await updateCache;
       return response;
     } catch (error) {
-      const cached = await cache.match(request);
-      if (cached) return cached;
       if (request.mode === "navigate") {
-        return (await cache.match("./index.html")) ||
-          new Response("La aplicación no está disponible sin conexión.", { status: 503 });
+        const fallback = await cache.match("./index.html");
+        if (fallback) return fallback;
+        return new Response("La aplicación no está disponible sin conexión.", { status: 503 });
       }
       return new Response("", { status: 503, statusText: "Offline" });
     }

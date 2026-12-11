@@ -5,12 +5,13 @@ service cloud.firestore {
     function admin() { return signedIn() && request.auth.uid == "K8NqFswOi2dxfovzQnZ4t7fKosL2"; }
     function supervisor() { return signedIn() && request.auth.uid == "6ScLcSUflCa00BB99FLeRnMoBVl1"; }
     function inventoryOnly() { return signedIn() && request.auth.uid == "JjDizJok57dmq1aMhJKiHt5lax72"; }
+    function inventoryViewer() { return signedIn() && request.auth.token.email == "creacioneskrokicol+consultarinventario@gmail.com"; }
     function productionOperator() { return admin() || supervisor(); }
-    function authorized() { return productionOperator() || inventoryOnly(); }
+    function authorized() { return productionOperator() || inventoryOnly() || inventoryViewer(); }
 
     // Los tres perfiles pueden consultar la producción; solo administrador y supervisor escriben.
     match /produccion_compartida/{documentId} {
-      allow read: if authorized();
+      allow read: if productionOperator() || inventoryOnly();
       allow create, update, delete: if productionOperator();
     }
 

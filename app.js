@@ -204,6 +204,8 @@ $("logoutButton").addEventListener("click", async () => {
 });
 
 function showHome() {
+  if (signatureUnsubscribe) { signatureUnsubscribe(); signatureUnsubscribe = null; }
+  const signatureView = $("signatureView"); if (signatureView) signatureView.hidden = true;
   if (history.state?.krokiApp && history.state.krokiView !== "home") {
     history.replaceState({ krokiApp: true, krokiView: "home" }, "", location.href);
   }
@@ -218,11 +220,12 @@ function showHome() {
   $("materialInventoryView").hidden = true;
   $("blankFormatsView").hidden = true;
 }
-function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","areasView","lotsView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
+function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","areasView","lotsView","signatureView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
 function openSection(key, addHistory = true) {
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
   }
+  if (key === "firma-digital") { hideMainViews(); $("signatureView").hidden = false; openSignatureView(); return; }
   if (key === "lotes") { hideMainViews(); $("lotsView").hidden = false; renderLotsDashboard(false); return; }
   if (key === "operarios") { hideMainViews(); $("operariosView").hidden = false; renderOperariosLots(); return; }
   if (key === "areas") { hideMainViews(); $("areasView").hidden = false; renderProductionAreaLots(); return; }
@@ -247,6 +250,136 @@ window.addEventListener("popstate", event => {
 });
 $("backHome").addEventListener("click", showHome);
 $("formatsBack").addEventListener("click", showHome);
+
+// FIRMA DIGITAL COMPARTIDA EN FIRESTORE.
+const SIGNATURE_REF = doc(db, "firmas_digitales", "firma_principal");
+let signatureUnsubscribe = null;
+let signatureHasInk = false;
+let signatureEditing = false;
+let signatureDrawing = false;
+let signatureLastPoint = null;
+let signatureSavedImage = null;
+let signatureRenderToken = 0;
+const signatureCanvas = $("signatureCanvas");
+const signatureContext = signatureCanvas?.getContext("2d");
+const signatureCanvasWrap = signatureCanvas?.closest(".signature-canvas-wrap");
+function setSignatureStatus(message, isError = false) {
+  const status = $("signatureStatus");
+  if (status) { status.textContent = message; status.style.color = isError ? "#b04438" : ""; }
+}
+function updateSignatureControls() {
+  if ($("saveSignatureButton")) $("saveSignatureButton").disabled = !signatureHasInk;
+  signatureCanvasWrap?.classList.toggle("has-ink", signatureHasInk || !!signatureSavedImage);
+}
+function drawSignatureImage(dataUrl) {
+  if (!signatureContext || !dataUrl) return;
+  const renderToken = signatureRenderToken;
+  const image = new Image();
+  image.onload = () => {
+    if (renderToken !== signatureRenderToken) return;
+    const rect = signatureCanvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    signatureCanvas.width = Math.max(1, Math.round(rect.width * ratio));
+    signatureCanvas.height = Math.max(1, Math.round(rect.height * ratio));
+    signatureContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+    signatureContext.clearRect(0, 0, rect.width, rect.height);
+    const scale = Math.min((rect.width - 36) / image.width, (rect.height - 36) / image.height);
+    const width = image.width * scale, height = image.height * scale;
+    signatureContext.drawImage(image, (rect.width - width) / 2, (rect.height - height) / 2, width, height);
+    updateSignatureControls();
+  };
+  image.src = dataUrl;
+}
+function resizeSignatureCanvas() {
+  if (!signatureCanvas || !signatureContext) return;
+  const rect = signatureCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const current = signatureHasInk ? signatureCanvas.toDataURL("image/png") : signatureSavedImage;
+  const ratio = window.devicePixelRatio || 1;
+  signatureCanvas.width = Math.max(1, Math.round(rect.width * ratio));
+  signatureCanvas.height = Math.max(1, Math.round(rect.height * ratio));
+  signatureContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+  signatureContext.lineCap = "round";
+  signatureContext.lineJoin = "round";
+  signatureContext.strokeStyle = "#123b36";
+  signatureContext.lineWidth = 2.6;
+  if (current) drawSignatureImage(current);
+  else { signatureContext.clearRect(0, 0, rect.width, rect.height); updateSignatureControls(); }
+}
+function openSignatureView() {
+  signatureRenderToken++;
+  signatureHasInk = false; signatureEditing = false; signatureSavedImage = null;
+  resizeSignatureCanvas();
+  updateSignatureControls();
+  setSignatureStatus("Consultando firma guardada…");
+  if (signatureUnsubscribe) signatureUnsubscribe();
+  signatureUnsubscribe = onSnapshot(SIGNATURE_REF, snap => {
+    if (signatureEditing || signatureHasInk) return;
+    if (snap.exists() && snap.data().imageData) {
+      signatureSavedImage = snap.data().imageData;
+      drawSignatureImage(signatureSavedImage);
+      setSignatureStatus(`Firma guardada${snap.data().updatedBy ? ` por ${snap.data().updatedBy}` : ""}. Puedes actualizarla para realizar una nueva.`);
+    } else {
+      signatureSavedImage = null;
+      resizeSignatureCanvas();
+      setSignatureStatus("Aún no hay una firma guardada. Puedes firmar en el recuadro.");
+    }
+    updateSignatureControls();
+  }, error => { console.error("No se pudo cargar la firma:", error); setSignatureStatus("No se pudo consultar la firma. Verifica la conexión y los permisos de Firebase.", true); });
+}
+function signaturePoint(event) {
+  const rect = signatureCanvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+signatureCanvas?.addEventListener("pointerdown", event => {
+  if (!signatureContext) return;
+  event.preventDefault();
+  signatureRenderToken++; signatureEditing = true; signatureSavedImage = null; signatureDrawing = true;
+  signatureLastPoint = signaturePoint(event);
+  signatureCanvas.setPointerCapture?.(event.pointerId);
+  signatureContext.beginPath(); signatureContext.moveTo(signatureLastPoint.x, signatureLastPoint.y);
+  signatureContext.lineTo(signatureLastPoint.x + 0.1, signatureLastPoint.y + 0.1); signatureContext.stroke();
+  signatureHasInk = true; updateSignatureControls();
+  setSignatureStatus("Firma en edición. Pulsa Guardar firma para conservarla.");
+});
+signatureCanvas?.addEventListener("pointermove", event => {
+  if (!signatureDrawing || !signatureContext) return;
+  event.preventDefault();
+  const point = signaturePoint(event);
+  signatureContext.beginPath(); signatureContext.moveTo(signatureLastPoint.x, signatureLastPoint.y); signatureContext.lineTo(point.x, point.y); signatureContext.stroke();
+  signatureLastPoint = point;
+});
+function finishSignatureStroke() { signatureDrawing = false; signatureLastPoint = null; }
+signatureCanvas?.addEventListener("pointerup", finishSignatureStroke);
+signatureCanvas?.addEventListener("pointercancel", finishSignatureStroke);
+signatureCanvas?.addEventListener("lostpointercapture", finishSignatureStroke);
+$("clearSignatureButton")?.addEventListener("click", () => {
+  if (!signatureContext || !signatureCanvas) return;
+  const rect = signatureCanvas.getBoundingClientRect();
+  signatureContext.clearRect(0, 0, rect.width, rect.height);
+  signatureRenderToken++; signatureHasInk = false; signatureEditing = true; signatureSavedImage = null;
+  updateSignatureControls();
+  setSignatureStatus("Cuadro limpio. Puedes realizar una nueva firma y guardarla.");
+});
+$("saveSignatureButton")?.addEventListener("click", async () => {
+  if (!signatureHasInk || !signatureCanvas || !auth.currentUser) return;
+  const button = $("saveSignatureButton"); button.disabled = true; button.textContent = "Guardando…";
+  try {
+    const imageData = signatureCanvas.toDataURL("image/png");
+    await setDoc(SIGNATURE_REF, { imageData, updatedAt: serverTimestamp(), updatedBy: auth.currentUser.email || "Usuario" });
+    signatureSavedImage = imageData; signatureHasInk = false; signatureEditing = false;
+    updateSignatureControls();
+    setSignatureStatus("Firma guardada correctamente. Estará disponible en los dispositivos autorizados.");
+  } catch (error) {
+    console.error("No se pudo guardar la firma:", error);
+    setSignatureStatus("No se pudo guardar la firma. Verifica los permisos de Firebase.", true);
+    button.disabled = false;
+  } finally { button.textContent = "Guardar firma"; updateSignatureControls(); }
+});
+$("signatureBack")?.addEventListener("click", showHome);
+window.addEventListener("resize", () => { if ($("signatureView") && !$("signatureView").hidden) resizeSignatureCanvas(); });
+
+
 
 // SINCRONIZACIÓN COMPARTIDA DE PRODUCCIÓN EN FIRESTORE.
 // Cada grupo de datos se guarda como un documento independiente para mantener
@@ -498,13 +631,64 @@ onAuthStateChanged(auth, user => {
 
 // PROGRAMACIÓN: registros locales en esta primera etapa; no modifica Firestore.
 const PROGRAM_KEY="kroki_programaciones_v1";
-const FORMAT_OPTIONS=[["capellada","Capellada"],["correas","Correas"],["planta","Planta"],["pegue","Pegue"],["linea","Línea"],["empaque","Empaque"]];
+const FORMAT_OPTIONS=[["capellada","Capellada"],["correas","Correas"],["correasPlastisol","Correas Plastisol"],["planta","Planta"],["pegue","Pegue"],["linea","Línea"],["empaque","Empaque"]];
 let currentProgramId=null, draftSelectedFormats=[];
 function getPrograms(){try{return JSON.parse(localStorage.getItem(PROGRAM_KEY)||"[]")}catch{return []}}
 function savePrograms(x){localStorage.setItem(PROGRAM_KEY,JSON.stringify(x))}
 function makeId(){return "lot_"+Date.now()+"_"+Math.random().toString(36).slice(2,8)}
-function showLotList(){$("programListView").hidden=false;$("programEditorView").hidden=true;renderLotList()}
-function renderLotList(){const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));const readOnly=isInventoryOnlyUser();$("newProgramButton").hidden=readOnly;$("lotList").innerHTML=lots.length?lots.map(x=>`<article class="lot-row"><div class="lot-name">${escapeHtml(x.reference||"Sin referencia")} - ${escapeHtml(x.lot||"Sin lote")}</div><div class="lot-row-actions"><span class="lot-status ${x.status==="finished"?"finished":"in-progress"}">${x.status==="finished"?"Terminado":"En proceso"}</span><button class="button small-button" data-edit-lot="${escapeHtml(x.id)}">${readOnly?"Consultar":"Editar"}</button>${readOnly?"":`<button class="button small-button danger-button" type="button" data-delete-lot="${escapeHtml(x.id)}">Eliminar</button>`}</div></article>`).join(""):'<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Los lotes aparecerán cuando estén registrados.</span></div>';document.querySelectorAll("[data-edit-lot]").forEach(b=>b.addEventListener("click",()=>openProgram(b.dataset.editLot)));document.querySelectorAll("[data-delete-lot]").forEach(b=>b.addEventListener("click",()=>deleteFinishedProgram(b.dataset.deleteLot)));applyInventoryReadOnlyUI()}
+let inlineProgramId=null;
+function returnProgramEditorHome(){const slot=$("programEditorHomeSlot");if(slot&&$("programEditorView").parentElement!==slot)slot.appendChild($("programEditorView"));}
+function showLotList(){inlineProgramId=null;returnProgramEditorHome();$("programListView").hidden=false;$("programEditorView").hidden=true;renderLotList()}
+function renderLotList(){
+  const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));
+  const readOnly=isInventoryOnlyUser();
+  const editor=$("programEditorView");
+  // Si una sincronización vuelve a dibujar el listado, conserva el formulario abierto
+  // para que Guardar no cierre ni reinicie la programación que se está editando.
+  const keepInlineEditor=!!(inlineProgramId && editor && !editor.hidden &&
+    editor.parentElement?.classList.contains("lot-inline-details"));
+  $("newProgramButton").hidden=readOnly;
+  $("lotList").innerHTML=lots.length?lots.map(x=>`<article class="lot-row ${inlineProgramId===x.id?"lot-row-open":""}" data-lot-row="${escapeHtml(x.id)}">
+    <div class="lot-row-main lot-row-toggle" data-toggle-lot="${escapeHtml(x.id)}" tabindex="0" role="button" aria-expanded="${inlineProgramId===x.id}" aria-controls="lot-details-${escapeHtml(x.id)}">
+      <div class="lot-name">${escapeHtml(x.reference||"Sin referencia")} - ${escapeHtml(x.lot||"Sin lote")}</div>
+      <div class="lot-row-actions">
+        <span class="lot-status ${x.status==="finished"?"finished":"in-progress"}">${x.status==="finished"?"Terminado":"En proceso"}</span>
+        ${readOnly?"":`<button class="button small-button danger-button" type="button" data-delete-lot="${escapeHtml(x.id)}">Eliminar</button>`}
+      </div>
+    </div>
+    <div class="lot-inline-details" id="lot-details-${escapeHtml(x.id)}" data-lot-details="${escapeHtml(x.id)}" ${inlineProgramId===x.id?"":"hidden"}></div>
+  </article>`).join(""):'<div class="empty-lots"><strong>Aún no hay lotes registrados</strong><span>Los lotes aparecerán cuando estén registrados.</span></div>';
+
+  if(keepInlineEditor){
+    const target=document.querySelector(`[data-lot-details="${CSS.escape(inlineProgramId)}"]`);
+    if(target) target.appendChild(editor);
+  }
+
+  document.querySelectorAll("[data-toggle-lot]").forEach(header=>{
+    const toggle=()=>{
+      const id=header.dataset.toggleLot;
+      if(inlineProgramId===id){showLotList();return;}
+      inlineProgramId=id;
+      renderLotList();
+      openProgram(id,true);
+    };
+    header.addEventListener("click",event=>{
+      if(event.target.closest("[data-delete-lot]"))return;
+      toggle();
+    });
+    header.addEventListener("keydown",event=>{
+      if(event.key==="Enter"||event.key===" "){
+        event.preventDefault();
+        toggle();
+      }
+    });
+  });
+  document.querySelectorAll("[data-delete-lot]").forEach(b=>b.addEventListener("click",event=>{
+    event.stopPropagation();
+    deleteFinishedProgram(b.dataset.deleteLot);
+  }));
+  applyInventoryReadOnlyUI();
+}
 
 // PANEL DE LOTES: listado anual ordenado por consecutivo del número de lote.
 function getLotTrackingMeta(program) {
@@ -597,16 +781,28 @@ async function deleteFinishedProgram(id){
     if(button){button.disabled=false;button.textContent="Eliminar";}
   }
 }
-function openProgram(id=null){
+function openProgram(id=null,inline=false){
   currentProgramId=id;
   const old=id?getPrograms().find(x=>x.id===id):null;
   if(id&&!old)return;
-  $("programListView").hidden=true;$("programEditorView").hidden=false;
+  if(inline){
+    const target=document.querySelector(`[data-lot-details="${CSS.escape(id)}"]`);
+    if(!target)return;
+    target.hidden=false;target.appendChild($("programEditorView"));
+    $("programListView").hidden=false;
+    inlineProgramId=id;
+  }else{
+    returnProgramEditorHome();
+    $("programListView").hidden=true;
+  }
+  $("programEditorView").hidden=false;
+  $("editorMessage").textContent="";
+  $("editorMessage").classList.remove("saved-notice");
   $("editorTitle").textContent=old?`${old.reference} - ${old.lot}`:"Nueva programación";
   const locked=isInventoryOnlyUser(); // Inventarios consulta los lotes sin poder modificarlos.
   $("editorMessage").textContent=locked?"Lote terminado: consulta de solo lectura.":"";
   const now=new Date(),today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
-  const data=old||{reference:"",lot:"",startDate:"",endDate:"",sizes:"",programDate:today,colors:Array.from({length:4},(_,i)=>({name:`COLOR ${i+1}`})),formats:[],capellada:Array(4).fill(""),correas:Array(4).fill("")};
+  const data=old||{reference:"",lot:"",startDate:"",endDate:"",sizes:"",programDate:today,colors:Array.from({length:4},(_,i)=>({name:`COLOR ${i+1}`})),formats:[],capellada:Array(4).fill(""),correas:Array(4).fill(""),capelladaColors:null,correasColors:null,correasPlastisol:Array(4).fill(""),correasPlastisolColors:null};
   ["pReference","pLot","pStartDate","pEndDate","pSizes","pProgramDate","pMixSLabel","pMixLLabel"].forEach(k=>$(k).disabled=!!locked);
   $("saveProgramButton").hidden=!!locked;$("finishProgramButton").hidden=!!locked;$("openFormatPicker").disabled=!!locked;
   $("pReference").value=data.reference||"";$("pStartDate").value=data.startDate||"";$("pEndDate").value=data.endDate||"";$("pSizes").value=data.sizes||"";$("pProgramDate").value=data.programDate||today;
@@ -614,7 +810,7 @@ function openProgram(id=null){
   $("pMixSLabel").value=data.mixSLabel??"S";$("pMixLLabel").value=data.mixLLabel??"L";
   draftSelectedFormats=[...(data.formats||[])];
   renderColorRows(data.colors||[]);
-  renderAreaRows("capelladaRows",data.capellada||[],locked);renderAreaRows("correasRows",data.correas||[],locked);
+  renderAreaRows("capellada",data.capelladaColors,data.capellada||[],locked);renderAreaRows("correas",data.correasColors,data.correas||[],locked);renderAreaRows("correasPlastisol",data.correasPlastisolColors,data.correasPlastisol||[],locked);
   document.querySelectorAll("#programEditorView input,#programEditorView textarea").forEach(el=>{if(locked)el.disabled=true});
   $("addColorRow").disabled=!!locked;document.querySelectorAll("[data-remove-color]").forEach(btn=>btn.disabled=!!locked);
   renderSelectedFormatChips();updateReferenceSuggestions();
@@ -629,28 +825,30 @@ function renderColorRows(colors){
     <td><input data-color="${i}" data-field="programming" value="${escapeHtml(c.programming||"")}" aria-label="Programación color ${i+1}"></td>
     <td><textarea data-color="${i}" data-field="observations" aria-label="Observaciones color ${i+1}">${escapeHtml(c.observations||"")}</textarea></td>
   </tr>`).join("");
-  renderAreaRows("capelladaRows", collectAreaValues("capelladaRows"), $("capelladaProgramCard").hidden===false);
-  renderAreaRows("correasRows", collectAreaValues("correasRows"), $("correasProgramCard").hidden===false);
+  // Las tablas por formato tienen sus propios colores; no dependen de la tabla general.
+  ["capellada","correas","correasPlastisol"].forEach(area=>{
+    const card=$(area+"ProgramCard");
+    if(card) renderAreaRows(area, collectAreaColors(area), collectAreaValues(area), card.hidden===false);
+  });
 }
-function collectAreaValues(target){return [...document.querySelectorAll(`[data-area="${target}"]`)].map(el=>el.value)}
-function renderAreaRows(target,values,locked=false){
-  const colors=[...document.querySelectorAll('#mainColorRows [data-field="name"]')].map((el,i)=>el.value||`COLOR ${i+1}`);
-  $(target).innerHTML=colors.map((color,i)=>`<tr><td class="area-color-label" data-area-color="${i}">${escapeHtml(color)}</td><td><input data-area="${target}" data-index="${i}" class="numeric-right" type="number" min="0" step="1" inputmode="numeric" value="${escapeHtml(values[i]??"")}" aria-label="Programación ${escapeHtml(color)}" ${locked?"disabled":""}></td></tr>`).join("");
+function collectAreaValues(area){return [...document.querySelectorAll(`[data-area="${area}"]`)].map(el=>el.value)}
+function collectAreaColors(area){return [...document.querySelectorAll(`[data-area-color-name="${area}"]`)].map(el=>el.value)}
+function renderAreaRows(area,savedColors,values=[],locked=false){
+  const legacyNames=[...document.querySelectorAll('#mainColorRows [data-field="name"]')].map((el,i)=>el.value||`COLOR ${i+1}`);
+  const names=Array.isArray(savedColors)&&savedColors.length?savedColors:legacyNames;
+  const vals=Array.isArray(values)?values:[];
+  const target=$(area+"Rows"); if(!target)return;
+  target.innerHTML=names.map((color,i)=>`<tr><td><input class="area-color-input" data-area-color-name="${area}" data-index="${i}" value="${escapeHtml(color||"")}" aria-label="Color ${i+1}" ${locked?"disabled":""}></td><td><input data-area="${area}" data-index="${i}" class="numeric-right" type="number" min="0" step="1" inputmode="numeric" value="${escapeHtml(vals[i]??"")}" aria-label="Programación ${escapeHtml(color)}" ${locked?"disabled":""}></td><td class="area-remove-cell"><button type="button" class="remove-color" data-remove-area-color="${area}" data-index="${i}" title="Eliminar color" ${locked?"disabled":""}>×</button></td></tr>`).join("");
 }
-function addColorRow(){
-  const data=collectProgram();
-  data.colors.push({name:`COLOR ${data.colors.length+1}`,rfe:"",mixS:"",mixL:"",programming:"",observations:""});
-  data.capellada.push("");data.correas.push("");
-  renderColorRows(data.colors);
-  renderAreaRows("capelladaRows",data.capellada);renderAreaRows("correasRows",data.correas);
+function refreshAreaTables(){["capellada","correas","correasPlastisol"].forEach(area=>{const card=$(area+"ProgramCard");if(card&&!card.hidden)renderAreaRows(area,collectAreaColors(area),collectAreaValues(area));});}
+function addAreaColor(area){const names=collectAreaColors(area),values=collectAreaValues(area);names.push(`COLOR ${names.length+1}`);values.push("");renderAreaRows(area,names,values);}
+function removeAreaColor(area,index){const names=collectAreaColors(area),values=collectAreaValues(area);if(names.length<=1){alert("Debe quedar al menos un color.");return;}names.splice(index,1);values.splice(index,1);renderAreaRows(area,names,values);}
+function renderSelectedFormatChips(){
+  $("selectedFormatChips").innerHTML=draftSelectedFormats.length?draftSelectedFormats.map(id=>`<span class="format-chip">${escapeHtml(FORMAT_OPTIONS.find(x=>x[0]===id)?.[1]||id)}</span>`).join(""):'<span class="muted">No has seleccionado formatos.</span>';
+  ["capellada","correas","correasPlastisol"].forEach(area=>{const card=$(area+"ProgramCard");if(card)card.hidden=!draftSelectedFormats.includes(area);});
+  refreshAreaTables();
 }
-function removeColorRow(index){
-  const data=collectProgram();
-  if(data.colors.length<=1){alert("Debe quedar al menos un color.");return;}
-  data.colors.splice(index,1);data.capellada.splice(index,1);data.correas.splice(index,1);
-  renderColorRows(data.colors);renderAreaRows("capelladaRows",data.capellada);renderAreaRows("correasRows",data.correas);
-}
-function renderSelectedFormatChips(){$("selectedFormatChips").innerHTML=draftSelectedFormats.length?draftSelectedFormats.map(id=>`<span class="format-chip">${escapeHtml(FORMAT_OPTIONS.find(x=>x[0]===id)?.[1]||id)}</span>`).join(""):'<span class="muted">No has seleccionado formatos.</span>';$('capelladaProgramCard').hidden=!draftSelectedFormats.includes("capellada");$('correasProgramCard').hidden=!draftSelectedFormats.includes("correas");["capelladaRows","correasRows"].forEach(id=>document.querySelectorAll(`#${id} [data-index]`).forEach((el,i)=>{const color=document.querySelector(`[data-color="${i}"][data-field="name"]`)?.value||`COLOR ${i+1}`;const label=document.querySelector(`#${id} [data-area-color="${i}"]`);if(label)label.textContent=color||`COLOR ${i+1}`}))}
+
 function openFormatModal(){const chosen=new Set(draftSelectedFormats);$("formatChoiceGrid").innerHTML=FORMAT_OPTIONS.map(([id,name])=>`<label class="format-choice"><input type="checkbox" value="${id}" ${chosen.has(id)?"checked":""}><span>${name}</span></label>`).join("");$("formatModal").hidden=false}
 function updateReferenceSuggestions(){const refs=[...new Set(getPrograms().map(x=>x.reference).filter(Boolean))];$("referenceSuggestions").innerHTML=refs.map(x=>`<option value="${escapeHtml(x)}"></option>`).join("")}
 function collectProgram(){
@@ -660,15 +858,31 @@ function collectProgram(){
   });
   const area=id=>[...document.querySelectorAll(`[data-area="${id}"]`)].map(el=>el.value||"");
   const previous=currentProgramId?getPrograms().find(x=>x.id===currentProgramId):null;
-  return{id:currentProgramId||makeId(),reference:$('pReference').value.trim(),lot:($('pLot').value||'').trim(),startDate:$('pStartDate').value,endDate:$('pEndDate').value,sizes:$('pSizes').value.trim(),programDate:$('pProgramDate').value,mixSLabel:$('pMixSLabel').value.trim()||'S',mixLLabel:$('pMixLLabel').value.trim()||'L',colors,formats:[...draftSelectedFormats],capellada:area("capelladaRows"),correas:area("correasRows"),status:previous?.status||"in-progress",updatedAt:new Date().toISOString()};
+  return{id:currentProgramId||makeId(),reference:$('pReference').value.trim(),lot:($('pLot').value||'').trim(),startDate:$('pStartDate').value,endDate:$('pEndDate').value,sizes:$('pSizes').value.trim(),programDate:$('pProgramDate').value,mixSLabel:$('pMixSLabel').value.trim()||'S',mixLLabel:$('pMixLLabel').value.trim()||'L',colors,formats:[...draftSelectedFormats],capellada:area("capellada"),correas:area("correas"),correasPlastisol:area("correasPlastisol"),capelladaColors:collectAreaColors("capellada"),correasColors:collectAreaColors("correas"),correasPlastisolColors:collectAreaColors("correasPlastisol"),status:previous?.status||"in-progress",updatedAt:new Date().toISOString()};
 }
 function validateProgram(d){if(!d.reference||!d.lot){alert("Completa la referencia y el número de lote.");return false}const duplicate=getPrograms().find(x=>x.id!==d.id&&x.lot.trim().toLowerCase()===d.lot.toLowerCase());if(duplicate){alert(`El lote ${d.lot} ya está registrado para ${duplicate.reference}.`);return false}return true}
 function persistProgram(d){const all=getPrograms(),i=all.findIndex(x=>x.id===d.id);if(i<0)all.push(d);else all[i]=d;savePrograms(all);ensureOperariosLot(d)}
-function saveCurrentProgram(){const d=collectProgram();if(!validateProgram(d))return;persistProgram(d);currentProgramId=d.id;$('editorTitle').textContent=`${d.reference} - ${d.lot}`;$('editorMessage').textContent="Programación guardada correctamente.";updateReferenceSuggestions()}
+function saveCurrentProgram(){
+  const d=collectProgram();
+  if(!validateProgram(d))return;
+  persistProgram(d);
+  currentProgramId=d.id;
+  $("editorTitle").textContent=`${d.reference} - ${d.lot}`;
+  const message=$("editorMessage");
+  message.textContent="✓ Guardado correctamente";
+  message.classList.add("saved-notice");
+  // No se llama showLotList ni se vuelve a abrir el formulario:
+  // la tarjeta permanece desplegada y los campos conservan su contenido.
+  updateReferenceSuggestions();
+}
 async function finishCurrentProgram(){const d=collectProgram();if(!validateProgram(d))return;if(!confirm("¿Terminar este lote? Quedará cerrado y se descargará su programación en Excel."))return;d.status="finished";d.endDate=d.endDate||new Date().toISOString().slice(0,10);persistProgram(d);try{await downloadProgramExcel(d)}catch(e){console.error(e);alert("El lote quedó terminado, pero no se pudo generar el Excel. Comprueba la conexión.")}showLotList()}
-async function downloadProgramExcel(d){if(!window.XLSX)throw Error("No está disponible la herramienta Excel");const res=await fetch("templates/01_PROGRAMACI_N.xlsx");if(!res.ok)throw Error("No se encontró la plantilla oficial");const wb=XLSX.read(await res.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets["PROGRAMACIÓN"]||wb.Sheets[wb.SheetNames[0]];const put=(cell,v)=>{if(v!==undefined&&v!==null&&v!=="")ws[cell]={...(ws[cell]||{}),t:"s",v:String(v)}};put("A1",`PROGRAMACIÓN - ${d.reference} - LOTE ${d.lot}`);put("A2",`FECHA DE INICIO: ${d.startDate||""}`);put("D2",`FECHA DE FINALIZACIÓN: ${d.endDate||""}`);put("A3",`TALLAS: ${d.sizes||""}`);put("D3",`FECHA DE PROGRAMACIÓN: ${d.programDate||""}`);d.colors.forEach((c,i)=>{let n=i+6;put(`A${n}`,c.name);put(`B${n}`,c.rfe);put(`C${n}`,c.mixS);put(`D${n}`,c.mixL);put(`E${n}`,c.programming);put(`F${n}`,c.observations)});if(d.formats.includes("capellada"))d.capellada.forEach((v,i)=>{put(`A${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`B${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`A${n}`])ws[`A${n}`].v="";if(ws[`B${n}`])ws[`B${n}`].v=""}if(d.formats.includes("correas"))d.correas.forEach((v,i)=>{put(`D${15+i}`,d.colors[i]?.name||`COLOR ${i+1}`);put(`E${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`D${n}`])ws[`D${n}`].v="";if(ws[`E${n}`])ws[`E${n}`].v=""}writeProductionExcel(wb,formatDownloadName(d.reference,d.lot,"Programación"),{cellStyles:true})}
+async function downloadProgramExcel(d){if(!window.XLSX)throw Error("No está disponible la herramienta Excel");const res=await fetch("templates/01_PROGRAMACI_N.xlsx");if(!res.ok)throw Error("No se encontró la plantilla oficial");const wb=XLSX.read(await res.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets["PROGRAMACIÓN"]||wb.Sheets[wb.SheetNames[0]];const put=(cell,v)=>{if(v!==undefined&&v!==null&&v!=="")ws[cell]={...(ws[cell]||{}),t:"s",v:String(v)}};put("A1",`PROGRAMACIÓN - ${d.reference} - LOTE ${d.lot}`);put("A2",`FECHA DE INICIO: ${d.startDate||""}`);put("D2",`FECHA DE FINALIZACIÓN: ${d.endDate||""}`);put("A3",`TALLAS: ${d.sizes||""}`);put("D3",`FECHA DE PROGRAMACIÓN: ${d.programDate||""}`);d.colors.forEach((c,i)=>{let n=i+6;put(`A${n}`,c.name);put(`B${n}`,c.rfe);put(`C${n}`,c.mixS);put(`D${n}`,c.mixL);put(`E${n}`,c.programming);put(`F${n}`,c.observations)});if(d.formats.includes("capellada"))d.capellada.forEach((v,i)=>{put(`A${15+i}`,d.capelladaColors?.[i]||d.colors[i]?.name||`COLOR ${i+1}`);put(`B${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`A${n}`])ws[`A${n}`].v="";if(ws[`B${n}`])ws[`B${n}`].v=""}if(d.formats.includes("correas"))d.correas.forEach((v,i)=>{put(`D${15+i}`,d.correasColors?.[i]||d.colors[i]?.name||`COLOR ${i+1}`);put(`E${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`D${n}`])ws[`D${n}`].v="";if(ws[`E${n}`])ws[`E${n}`].v=""}if(d.formats.includes("correasPlastisol")){const cloneStyle=(from,to)=>{if(ws[from])ws[to]={...ws[from],...(ws[from].s?{s:JSON.parse(JSON.stringify(ws[from].s))}:{})};};for(let r=11;r<=18;r++){cloneStyle(`D${r}`,`G${r}`);cloneStyle(`E${r}`,`H${r}`)}put("G11","CORREAS PLASTISOL");put("G12","COLOR");put("H12","PROGRAMACIÓN");d.correasPlastisol.forEach((v,i)=>{put(`G${15+i}`,d.correasPlastisolColors?.[i]||`COLOR ${i+1}`);put(`H${15+i}`,v)});ws["!cols"]=[...(ws["!cols"]||[]),{wch:18},{wch:18}];ws["!ref"]="A1:H18"}writeProductionExcel(wb,formatDownloadName(d.reference,d.lot,"Programación"),{cellStyles:true})}
 function safeName(x){return String(x||"").replace(/[\\/:*?"<>|]+/g,"_").replace(/\s+/g,"_")}
 function formatDownloadName(reference, lot, format){const clean=v=>String(v||"").replace(/[\\/:*?"<>|]+/g,"-").replace(/\s+/g," ").trim();return `${clean(reference)} - ${clean(lot)} - ${clean(format)}.xlsx`;}
+["capellada","correas","correasPlastisol"].forEach(area=>{
+  const add=$(area+"AddColor"); if(add)add.addEventListener("click",()=>addAreaColor(area));
+  const body=$(area+"Rows"); if(body)body.addEventListener("click",e=>{const b=e.target.closest("[data-remove-area-color]");if(b)removeAreaColor(area,Number(b.dataset.index));});
+});
 $('addColorRow').addEventListener('click',addColorRow);
 $('mainColorRows').addEventListener('click',e=>{const btn=e.target.closest('[data-remove-color]');if(btn)removeColorRow(Number(btn.dataset.removeColor))});
 $('mainColorRows').addEventListener('input',e=>{const t=e.target;if(t.matches('[data-field="name"]')){const i=t.dataset.color;document.querySelectorAll(`[data-area-color="${i}"]`).forEach(el=>el.textContent=t.value||`COLOR ${Number(i)+1}`)}});
@@ -676,7 +890,7 @@ $('newProgramButton').addEventListener('click',()=>openProgram());$('backToLots'
 $('lotsBack').addEventListener('click',showHome);
 $('lotsYearFilter').addEventListener('change',()=>renderLotsDashboard(true));
 $('downloadLotsExcel').addEventListener('click',downloadLotsListExcel);$('openFormatPicker').addEventListener('click',openFormatModal);$('closeFormatModal').addEventListener('click',()=>$('formatModal').hidden=true);$('cancelFormatSelection').addEventListener('click',()=>$('formatModal').hidden=true);$('confirmFormatSelection').addEventListener('click',()=>{draftSelectedFormats=[...$('formatChoiceGrid').querySelectorAll('input:checked')].map(x=>x.value);$('formatModal').hidden=true;renderSelectedFormatChips()});$('saveProgramButton').addEventListener('click',saveCurrentProgram);$('finishProgramButton').addEventListener('click',finishCurrentProgram);
-$('pReference').addEventListener('change',()=>{const ref=$('pReference').value.trim().toLowerCase();if(currentProgramId)return;const prev=getPrograms().filter(x=>x.reference.trim().toLowerCase()===ref).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""))[0];if(prev&&confirm(`¿Usar como sugerencia los colores, tallas y formatos de ${prev.reference}?`)){$('pSizes').value=prev.sizes||"";renderColorRows(prev.colors||[]);draftSelectedFormats=[...(prev.formats||[])];renderAreaRows("capelladaRows",prev.capellada||[]);renderAreaRows("correasRows",prev.correas||[]);renderSelectedFormatChips()}});
+$('pReference').addEventListener('change',()=>{const ref=$('pReference').value.trim().toLowerCase();if(currentProgramId)return;const prev=getPrograms().filter(x=>x.reference.trim().toLowerCase()===ref).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""))[0];if(prev&&confirm(`¿Usar como sugerencia los colores, tallas y formatos de ${prev.reference}?`)){$('pSizes').value=prev.sizes||"";renderColorRows(prev.colors||[]);draftSelectedFormats=[...(prev.formats||[])];renderAreaRows("capellada",prev.capelladaColors,prev.capellada||[]);renderAreaRows("correas",prev.correasColors,prev.correas||[]);renderAreaRows("correasPlastisol",prev.correasPlastisolColors,prev.correasPlastisol||[]);renderSelectedFormatChips()}});
 
 // Biblioteca local de plantillas: las plantillas originales se incluyen en /templates.
 const baseFormats = [
@@ -1028,12 +1242,12 @@ function productionAreaFormats(program){
 function renderProductionAreaFormatList(program){
   const formats=productionAreaFormats(program);
   if(!formats.length)return '<div class="production-area-empty">Este lote no tiene formatos seleccionados en Programación.</div>';
-  return `<div class="production-area-formats"><div class="production-area-formats-heading"><strong>Formatos programados</strong><span>Orden de Programación</span></div>${formats.map((id,index)=>{const names={empaque_pegue:'Empaque de Pegue',empaque_linea:'Empaque de Línea'};const name=names[id]||AREA_FORMAT_NAMES[id]||id,configured=['capellada','correas','planta','pegue','linea','empaque_pegue','empaque_linea'].includes(id);return `<div class="production-area-format-row ${configured?'is-clickable':''}" ${configured?`role="button" tabindex="0" data-production-format="${id}" data-program-id="${escapeHtml(program.id)}"`:''}><span class="production-area-format-number">${index+1}</span><span class="production-area-format-name">${escapeHtml(name)}</span><span class="production-area-format-status">${configured?'Abrir formato →':'Pendiente de configurar'}</span></div>${configured?`<section class="production-format-detail" id="productionFormatDetail-${escapeHtml(program.id)}-${id}" hidden></section>`:''}`}).join('')}<div class="production-area-bulk-actions"><button class="button primary" type="button" data-download-all-formats="${escapeHtml(program.id)}">↓ Descargar todo (.xlsx)</button><span>Un solo Excel con todos los formatos seleccionados del lote</span></div></div>`;
+  return `<div class="production-area-formats"><div class="production-area-formats-heading"><strong>Formatos programados</strong><span>Orden de Programación</span></div>${formats.map((id,index)=>{const names={empaque_pegue:'Empaque de Pegue',empaque_linea:'Empaque de Línea'};const name=names[id]||AREA_FORMAT_NAMES[id]||id,configured=['capellada','correas','correasPlastisol','planta','pegue','linea','empaque_pegue','empaque_linea'].includes(id);return `<div class="production-area-format-row ${configured?'is-clickable':''}" ${configured?`role="button" tabindex="0" data-production-format="${id}" data-program-id="${escapeHtml(program.id)}"`:''}><span class="production-area-format-number">${index+1}</span><span class="production-area-format-name">${escapeHtml(name)}</span><span class="production-area-format-status">${configured?'Abrir formato →':'Pendiente de configurar'}</span></div>${configured?`<section class="production-format-detail" id="productionFormatDetail-${escapeHtml(program.id)}-${id}" hidden></section>`:''}`}).join('')}<div class="production-area-bulk-actions"><button class="button primary" type="button" data-download-all-formats="${escapeHtml(program.id)}">↓ Descargar todo (.xlsx)</button><span>Un solo Excel con todos los formatos seleccionados del lote</span></div></div>`;
 }
 function attachProductionFormatHandlers(program){
   productionAreaFormats(program).forEach(format=>{
     const card=$('areasLotList')?.querySelector(`[data-program-id="${CSS.escape(program.id)}"][data-production-format="${format}"]`);if(!card)return;
-    const toggle=()=>{const detail=$(`productionFormatDetail-${program.id}-${format}`),opening=detail.hidden;detail.hidden=!opening;card.classList.toggle('is-active',opening);if(opening&&!detail.dataset.ready){if(format==='capellada')renderCapelladaEditor(program,detail);else if(format==='correas')renderCorreasEditor(program,detail);else if(format==='planta')renderPlantaEditor(program,detail);else if(format==='pegue'||format==='linea')renderPegueLineaEditor(program,detail,format);else if(format==='empaque_pegue')renderEmpaqueEditor(program,detail,'pegue');else if(format==='empaque_linea')renderEmpaqueEditor(program,detail,'linea');else detail.innerHTML='<p class="capellada-warning">Selecciona Pegue o Línea en Programación para definir el origen de Empaque.</p>';detail.dataset.ready=format}};
+    const toggle=()=>{const detail=$(`productionFormatDetail-${program.id}-${format}`),opening=detail.hidden;detail.hidden=!opening;card.classList.toggle('is-active',opening);if(opening&&!detail.dataset.ready){if(format==='capellada')renderCapelladaEditor(program,detail);else if(format==='correas')renderCorreasEditor(program,detail);else if(format==='correasPlastisol')renderCorreasPlastisolEditor(program,detail);else if(format==='planta')renderPlantaEditor(program,detail);else if(format==='pegue'||format==='linea')renderPegueLineaEditor(program,detail,format);else if(format==='empaque_pegue')renderEmpaqueEditor(program,detail,'pegue');else if(format==='empaque_linea')renderEmpaqueEditor(program,detail,'linea');else detail.innerHTML='<p class="capellada-warning">Selecciona Pegue o Línea en Programación para definir el origen de Empaque.</p>';detail.dataset.ready=format}};
     card.addEventListener('click',toggle);card.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle()}});
   });
   const bulkButton=$('areasLotList')?.querySelector(`[data-download-all-formats="${CSS.escape(program.id)}"]`);
@@ -1094,7 +1308,7 @@ function capelladaDefaults(program){
 }
 function renderCapelladaEditor(program,host){
   const colors=(program.colors||[]).slice(0,5),state=capelladaDefaults(program),sizes=state.sizeOrder;
-  const overflow=(program.colors||[]).length>5||new Set(programSizes(program).map(String)).size>6;
+  const overflow=getCorreasProgramColors(program).length>5||new Set(programSizes(program).map(String)).size>6;
   host.innerHTML=`<div class="capellada-editor">
     <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>TPU CAPELLADA</h3><p class="muted">${escapeHtml(program.reference)} · Lote ${escapeHtml(program.lot)}</p></div><span class="capellada-save-state" id="capelladaSaveState-${escapeHtml(program.id)}">${state.savedAt?'Guardado':'Sin guardar'}</span></div>
     ${overflow?'<p class="capellada-warning">La plantilla guía admite hasta 5 colores y 6 tallas. Se mostrarán los primeros espacios disponibles.</p>':''}
@@ -1123,7 +1337,7 @@ function renderCapelladaEditor(program,host){
   $(`downloadCapellada-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCapelladaWorkbook(program,value);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,'Capellada'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Capellada. Revisa la plantilla y vuelve a intentarlo.')}});
 }
 function renderCapelladaPreview(program,data){
-  const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
+  const colors=getCorreasProgramColors(program),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
   const esc=escapeHtml,fmt=v=>v===undefined||v===null||v===''?'':Number(v).toLocaleString('es-CO');
   const colRows=colors.map((c,i)=>{const qty=program.capellada?.[i]??'';const row=data.totals?.[i]||[];const total=row.slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0);return `<tr class="cap-prev-program"><th rowspan="2">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${sizes.map(()=>`<td>${esc(qty)}</td>`).join('')}<td class="na">N/A</td></tr><tr class="cap-prev-total"><th>TOTAL</th>${sizes.map((_,j)=>`<td>${esc(fmt(row[j]))}</td>`).join('')}<td class="sum">${fmt(total)}</td></tr>`}).join('');
   const sizeTotals=sizes.map((_,j)=>colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0));
@@ -1181,6 +1395,7 @@ function capelladaStyledPreview(ws){
 
 // CORREAS: mismo flujo, tabla y controles que Capellada, con plantilla independiente.
 // CORREAS: captura local por lote, visor y descarga individual desde la plantilla oficial.
+function getCorreasProgramColors(program){const names=Array.isArray(program.correasColors)&&program.correasColors.length?program.correasColors:(program.colors||[]).map(c=>c.name);return names.slice(0,5).map((name,i)=>({name:name||`COLOR ${i+1}`}));}
 const CORREAS_KEY="kroki_produccion_correas_v1";
 function getCorreasData(){try{return JSON.parse(localStorage.getItem(CORREAS_KEY)||"{}")}catch{return {}}}
 function saveCorreasData(data){localStorage.setItem(CORREAS_KEY,JSON.stringify(data))}
@@ -1191,7 +1406,7 @@ function correasDefaults(program){
   const previousOrder=Array.isArray(saved.sizeOrder)?saved.sizeOrder.map(String):baseSizes;
   const sizeOrder=[...new Set(previousOrder.filter(x=>baseSizes.includes(x)))];
   baseSizes.forEach(x=>{if(!sizeOrder.includes(x))sizeOrder.push(x)});
-  const colors=(program.colors||[]).slice(0,5);
+  const colors=getCorreasProgramColors(program);
   // Si una versión anterior guardó columnas duplicadas, se acumulan en la talla única correspondiente.
   const totals=colors.map((_,i)=>sizeOrder.map(size=>{
     const indexes=previousOrder.map((value,j)=>value===size?j:-1).filter(j=>j>=0);
@@ -1201,8 +1416,8 @@ function correasDefaults(program){
   return {startDate:saved.startDate??program.startDate??"",startShift:saved.startShift??"",endDate:saved.endDate??program.endDate??"",endShift:saved.endShift??"",sizeOrder,totals,bottom:saved.bottom||Array.from({length:3},(_,i)=>({masterColor:`MASTER COLOR ${i+1}`,kind:"Copa",copaTapa:"",transparentName:"TRANSPARENTE",bultos:""})),savedAt:saved.savedAt||null};
 }
 function renderCorreasEditor(program,host){
-  const colors=(program.colors||[]).slice(0,5),state=correasDefaults(program),sizes=state.sizeOrder;
-  const overflow=(program.colors||[]).length>5||new Set(programSizes(program).map(String)).size>6;
+  const colors=getCorreasProgramColors(program),state=correasDefaults(program),sizes=state.sizeOrder;
+  const overflow=getCorreasProgramColors(program).length>5||new Set(programSizes(program).map(String)).size>6;
   host.innerHTML=`<div class="capellada-editor">
     <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>TPU CORREAS</h3><p class="muted">${escapeHtml(program.reference)} · Lote ${escapeHtml(program.lot)}</p></div><span class="capellada-save-state" id="correasSaveState-${escapeHtml(program.id)}">${state.savedAt?'Guardado':'Sin guardar'}</span></div>
     ${overflow?'<p class="capellada-warning">La plantilla guía admite hasta 5 colores y 6 tallas. Se mostrarán los primeros espacios disponibles.</p>':''}
@@ -1230,8 +1445,78 @@ function renderCorreasEditor(program,host){
   previewButton.addEventListener('click',async()=>{if(!pane.hidden){pane.hidden=true;previewButton.textContent='Ver Excel';return}try{const value=save();await refreshPreview(value);pane.hidden=false;previewButton.textContent='Ocultar Excel'}catch(err){console.error(err);alert('No se pudo generar el visor de Correas. Revisa que la plantilla esté disponible.')}});
   $(`downloadCorreas-${program.id}`).addEventListener('click',async()=>{const value=save();try{const wb=await buildCorreasWorkbook(program,value);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,'Correas'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo descargar el formato Correas. Revisa la plantilla y vuelve a intentarlo.')}});
 }
+// CORREAS PLASTISOL: tabla independiente; toma color y programación de su propia sección en PROGRAMACIÓN.
+const CORREAS_PLASTISOL_KEY="kroki_produccion_correas_plastisol_v1";
+function getCorreasPlastisolData(){try{return JSON.parse(localStorage.getItem(CORREAS_PLASTISOL_KEY)||"{}")}catch{return {}}}
+function saveCorreasPlastisolData(data){localStorage.setItem(CORREAS_PLASTISOL_KEY,JSON.stringify(data))}
+function getCorreasPlastisolProgramColors(program){
+  // Plastisol usa exclusivamente los colores definidos en su propia sección de PROGRAMACIÓN.
+  // Para lotes antiguos sin esa sección, conserva compatibilidad heredando Correas.
+  const hasDedicated=Array.isArray(program.correasPlastisolColors)&&program.correasPlastisolColors.length>0;
+  const names=hasDedicated?program.correasPlastisolColors:(program.colors||[]).map(c=>c.name);
+  return names.slice(0,5).map((name,i)=>({name:name||`COLOR ${i+1}`,programming:program.correasPlastisol?.[i]??(hasDedicated?"":program.correas?.[i]??"")}));
+}
+function plastisolDefaults(program){
+  const saved=getCorreasPlastisolData()[program.id]||{},colors=getCorreasPlastisolProgramColors(program);
+  const rows=colors.map((_,i)=>({sizes:Array.from({length:6},(_,j)=>saved.rows?.[i]?.sizes?.[j]??""),total:saved.rows?.[i]?.total??""}));
+  return {sizeLabels:Array.from({length:6},(_,j)=>saved.sizeLabels?.[j]??""),rows,savedAt:saved.savedAt||null};
+}
+function renderCorreasPlastisolEditor(program,host){
+  const colors=getCorreasPlastisolProgramColors(program),state=plastisolDefaults(program),id=escapeHtml(program.id);
+  host.innerHTML=`<div class="capellada-editor pl-editor">
+    <div class="capellada-editor-heading"><div><p class="eyebrow">FORMATO DE PRODUCCIÓN</p><h3>CORREAS PLASTISOL</h3><p class="muted">${escapeHtml(program.reference)} · Lote ${escapeHtml(program.lot)}</p></div><span class="capellada-save-state" id="plastisolSaveState-${id}">${state.savedAt?'Guardado':'Sin guardar'}</span></div>
+    <div class="capellada-table-title"><div><strong>Registro por color y talla</strong><span>Los colores y la programación vienen de la sección Correas Plastisol de PROGRAMACIÓN. Escribe las tallas y los totales manualmente.</span></div></div>
+    <div class="table-scroll capellada-table-scroll"><table class="capellada-entry-table pl-entry-table"><thead><tr><th>COLOR</th><th>CONCEPTO</th>${state.sizeLabels.map((z,j)=>`<th><input class="plastisol-size-label" data-pl-size="${j}" type="text" placeholder="Talla ${j+1}" aria-label="Talla ${j+1}" value="${escapeHtml(z)}"></th>`).join('')}<th>TOTAL</th></tr></thead><tbody>${colors.map((color,i)=>`<tr class="cap-program-row"><th rowspan="2">${escapeHtml(color.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${state.sizeLabels.map(()=>`<td class="pl-program">${escapeHtml(colors[i].programming??'')}</td>`).join('')}<td class="pl-na">N/A</td></tr><tr class="cap-total-row"><th>TOTAL</th>${state.rows[i].sizes.map((v,j)=>`<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-row="${i}" data-pl-size-value="${j}" aria-label="${escapeHtml(color.name||`Color ${i+1}`)} talla ${j+1}" value="${escapeHtml(v)}"></td>`).join('')}<td><input type="number" min="0" step="1" inputmode="numeric" data-pl-total="${i}" aria-label="Total ${escapeHtml(color.name||`Color ${i+1}`)}" value="${escapeHtml(state.rows[i].total)}"></td></tr>`).join('')}</tbody></table></div>
+    <div class="capellada-actions"><button class="button primary" type="button" id="savePlastisol-${id}">Guardar registro</button><button class="button secondary" type="button" id="downloadPlastisol-${id}">↓ Descargar Correas Plastisol (.xlsx)</button></div>
+  </div>`;
+  const collect=()=>({sizeLabels:Array.from({length:6},(_,j)=>host.querySelector(`[data-pl-size="${j}"]`)?.value??''),rows:colors.map((_,i)=>({sizes:Array.from({length:6},(_,j)=>host.querySelector(`[data-pl-row="${i}"][data-pl-size-value="${j}"]`)?.value??''),total:host.querySelector(`[data-pl-total="${i}"]`)?.value??''})),savedAt:new Date().toISOString()});
+  const save=()=>{const all=getCorreasPlastisolData(),value=collect();all[program.id]=value;saveCorreasPlastisolData(all);const badge=$(`plastisolSaveState-${program.id}`);if(badge)badge.textContent='Guardado automáticamente';return value};
+  bindProductionAutosave(host,save,`plastisolSaveState-${program.id}`);
+  host.querySelectorAll('input').forEach(el=>el.addEventListener('input',()=>{const badge=$(`plastisolSaveState-${program.id}`);if(badge)badge.textContent='Sin guardar'}));
+  $(`savePlastisol-${program.id}`).addEventListener('click',()=>{save();alert('Registro de Correas Plastisol guardado para este lote.')});
+  $(`downloadPlastisol-${program.id}`).addEventListener('click',()=>{const value=save();try{const wb=buildCorreasPlastisolWorkbook(program,value);writeProductionExcel(wb,formatDownloadName(program.reference,program.lot,'Correas Plastisol'),{cellStyles:true})}catch(err){console.error(err);alert('No se pudo generar el Excel de Correas Plastisol.')}});
+}
+
+// Libro legible para Plastisol: conserva el orden de colores/programación y deja libres los campos manuales.
+function buildCorreasPlastisolWorkbook(program,data){
+  const colors=getCorreasPlastisolProgramColors(program),sizeLabels=data.sizeLabels||Array(6).fill('');
+  const rows=[['CORREAS PLASTISOL'],[`REFERENCIA: ${program.reference||''}`, '', `LOTE: ${program.lot||''}`],[],['COLOR','CONCEPTO',...sizeLabels,'TOTAL']];
+  colors.forEach((color,i)=>{
+    rows.push([color.name||`COLOR ${i+1}`,'PROGRAMACIÓN',...Array(6).fill(color.programming??''),'N/A']);
+    rows.push(['','TOTAL',...(data.rows?.[i]?.sizes||Array(6).fill('')) ,data.rows?.[i]?.total??'']);
+  });
+  const ws=XLSX.utils.aoa_to_sheet(rows),lastCol=8,lastRow=rows.length;
+  const thin={style:'thin',color:{rgb:'AEBFBA'}},medium={style:'medium',color:{rgb:'174C43'}};
+  const border={top:thin,bottom:thin,left:thin,right:thin};
+  const fill=rgb=>({patternType:'solid',fgColor:{rgb}});
+  const style=(r,c,extra={})=>{const a=XLSX.utils.encode_cell({r,c});ws[a]||={t:'s',v:''};ws[a].s={font:{name:'Aptos',sz:11,color:{rgb:'172B27'}},alignment:{vertical:'center',horizontal:'center',wrapText:true},border,...extra};};
+  // Título y datos del lote.
+  ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:lastCol}},{s:{r:1,c:0},e:{r:1,c:1}},{s:{r:1,c:2},e:{r:1,c:3}}];
+  for(let c=0;c<=lastCol;c++)style(0,c,{fill:fill('123F38'),font:{name:'Aptos Display',sz:16,bold:true,color:{rgb:'FFFFFF'}},alignment:{horizontal:'center',vertical:'center'}});
+  for(let c=0;c<=lastCol;c++)style(1,c,{fill:fill('EAF2EF'),font:{name:'Aptos',sz:10,bold:true,color:{rgb:'31564F'}},alignment:{horizontal:c===0?'left':'center',vertical:'center'}});
+  // Encabezados de tabla.
+  for(let c=0;c<=lastCol;c++)style(3,c,{fill:fill(c===0?'DCEAD8':c===1?'DCE7F1':c===lastCol?'DCEAD8':'DCE7F1'),font:{name:'Aptos',sz:10,bold:true,color:{rgb:'173B35'}},border:{top:medium,bottom:medium,left:thin,right:thin}});
+  colors.forEach((color,i)=>{
+    const programRow=4+i*2,totalRow=programRow+1;
+    for(let c=0;c<=lastCol;c++){
+      style(programRow,c,{fill:fill(c===0?'E4EFDF':c===1?'F1F5F3':'EAF1F8'),font:{name:'Aptos',sz:10,bold:c<2||c===lastCol,color:{rgb:c>=2&&c<8?'1456A0':'172B27'}},border:{...border,top:i===0?medium:thin}});
+      style(totalRow,c,{fill:fill(c===0?'F5F7F6':c===1?'F5F7F6':c===lastCol?'EAF2E8':'FFFFFF'),font:{name:'Aptos',sz:10,bold:c<2||c===lastCol,color:{rgb:'172B27'}},border:{...border,bottom:i===colors.length-1?medium:thin}});
+    }
+    // Unir la celda del color en las dos filas del mismo bloque.
+    ws['!merges'].push({s:{r:programRow,c:0},e:{r:totalRow,c:0}});
+  });
+  ws['!cols']=[{wch:23},{wch:19},...Array(6).fill({wch:13}),{wch:14}];
+  ws['!rows']=[{hpt:30},{hpt:23},{hpt:9},{hpt:26},...Array(colors.length*2).fill({hpt:25})];
+  ws['!ref']=`A1:I${lastRow}`;
+  ws['!pageSetup']={orientation:'landscape',paperSize:9,fitToWidth:1,fitToHeight:1};
+  ws['!sheetPr']={pageSetUpPr:{fitToPage:true}};
+  ws['!margins']={left:0.25,right:0.25,top:0.5,bottom:0.5,header:0.2,footer:0.2};
+  ws['!printOptions']={horizontalCentered:true};
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Correas Plastisol');return wb;
+}
+
 function renderCorreasPreview(program,data){
-  const colors=(program.colors||[]).slice(0,5),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
+  const colors=getCorreasProgramColors(program),sizes=[...new Set((data.sizeOrder||programSizes(program)).map(String))].slice(0,6);
   const esc=escapeHtml,fmt=v=>v===undefined||v===null||v===''?'':Number(v).toLocaleString('es-CO');
   const colRows=colors.map((c,i)=>{const qty=program.correas?.[i]??'';const row=data.totals?.[i]||[];const total=row.slice(0,sizes.length).reduce((a,b)=>a+(Number(b)||0),0);return `<tr class="cap-prev-program"><th rowspan="2">${esc(c.name||`COLOR ${i+1}`)}</th><th>PROGRAMACIÓN</th>${sizes.map(()=>`<td>${esc(qty)}</td>`).join('')}<td class="na">N/A</td></tr><tr class="cap-prev-total"><th>TOTAL</th>${sizes.map((_,j)=>`<td>${esc(fmt(row[j]))}</td>`).join('')}<td class="sum">${fmt(total)}</td></tr>`}).join('');
   const sizeTotals=sizes.map((_,j)=>colors.reduce((sum,_,i)=>sum+(Number(data.totals?.[i]?.[j])||0),0));
@@ -1574,6 +1859,9 @@ async function downloadAllProductionFormats(program,button){
       }else if(format==="correas"){
         const data=getCorreasData()[latest.id]||correasDefaults(latest);
         jobs.push({name:"Correas",build:()=>buildCorreasWorkbook(latest,data)});
+      }else if(format==="correasPlastisol"){
+        const data=getCorreasPlastisolData()[latest.id]||plastisolDefaults(latest);
+        jobs.push({name:"Correas Plastisol",build:()=>buildCorreasPlastisolWorkbook(latest,data)});
       }else if(format==="planta"){
         const data=getPlantaData()[latest.id]||plantaDefaults(latest);
         jobs.push({name:"Planta",build:()=>buildPlantaWorkbook(latest,data)});
@@ -1754,8 +2042,12 @@ function renderOperariosLots(){
   const detail=$("operariosDetail");
   const lots=getPrograms().sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));
   const data=getOperariosData();
-  list.innerHTML=lots.length?lots.map(p=>{const count=(data[p.id]?.entries||[]).length;return `<button class="operarios-lot-row" type="button" data-operarios-lot="${escapeHtml(p.id)}"><span><strong>${escapeHtml(p.reference)} - ${escapeHtml(p.lot)}</strong><small>${escapeHtml(programSizes(p).join(", ")||"Sin tallas") } · ${(p.colors||[]).length} colores · ${count} registro(s)</small></span><span class="button small-button">Abrir registro →</span></button>`}).join(""):'<div class="empty-lots"><strong>Aún no hay programaciones</strong><span>Primero crea y guarda un lote en Programación.</span></div>';
-  list.querySelectorAll("[data-operarios-lot]").forEach(b=>b.addEventListener("click",()=>openOperariosLot(b.dataset.operariosLot)));
+  list.innerHTML=lots.length?lots.map(p=>{const count=(data[p.id]?.entries||[]).length;const isOpen=activeOperariosProgramId===p.id;return `<div class="operarios-lot-row ${isOpen?"operarios-lot-row-open":""}" role="button" tabindex="0" aria-expanded="${isOpen}" data-operarios-lot="${escapeHtml(p.id)}"><span><strong>${escapeHtml(p.reference)} - ${escapeHtml(p.lot)}</strong><small>${escapeHtml(programSizes(p).join(", ")||"Sin tallas") } · ${(p.colors||[]).length} colores · ${count} registro(s)</small></span><span class="operarios-lot-hint">${isOpen?"Cerrar registro ↑":"Abrir registro →"}</span></div>`}).join(""):'<div class="empty-lots"><strong>Aún no hay programaciones</strong><span>Primero crea y guarda un lote en Programación.</span></div>';
+  list.querySelectorAll("[data-operarios-lot]").forEach(card=>{
+    const toggle=()=>{const id=card.dataset.operariosLot;if(activeOperariosProgramId===id){activeOperariosProgramId=null;const detail=$("operariosDetail");detail.hidden=true;renderOperariosLots();}else{openOperariosLot(id);}};
+    card.addEventListener("click",toggle);
+    card.addEventListener("keydown",event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();toggle();}});
+  });
   if(activeOperariosProgramId){
     const activeButton=[...list.querySelectorAll("[data-operarios-lot]")].find(b=>b.dataset.operariosLot===activeOperariosProgramId);
     if(activeButton){activeButton.insertAdjacentElement("afterend",detail);}
@@ -1764,7 +2056,7 @@ function renderOperariosLots(){
     list.insertAdjacentElement("afterend",detail);
   }
 }
-function openOperariosLot(id){const p=getPrograms().find(x=>x.id===id);if(!p)return;ensureOperariosLot(p);activeOperariosProgramId=id;renderOperariosLots();const detail=$("operariosDetail");detail.hidden=false;const sizes=programSizes(p),colors=(p.colors||[]).map(c=>c.name).filter(Boolean);detail.innerHTML=`<div class="operarios-detail-head"><div><p class="eyebrow">${escapeHtml(p.reference)}</p><h2>LOTE ${escapeHtml(p.lot)}</h2><p class="muted">Tallas: ${escapeHtml(sizes.join(", ")||"No definidas")} · Colores: ${escapeHtml(colors.join(", ")||"No definidos")}</p></div><button class="button secondary small-button" id="closeOperariosLot">Cerrar</button></div>
+function openOperariosLot(id){const p=getPrograms().find(x=>x.id===id);if(!p)return;ensureOperariosLot(p);activeOperariosProgramId=id;renderOperariosLots();const detail=$("operariosDetail");detail.hidden=false;const sizes=programSizes(p),colors=(p.colors||[]).map(c=>c.name).filter(Boolean);detail.innerHTML=`<div class="operarios-detail-head"><div><p class="eyebrow">${escapeHtml(p.reference)}</p><h2>LOTE ${escapeHtml(p.lot)}</h2><p class="muted">Tallas: ${escapeHtml(sizes.join(", ")||"No definidas")} · Colores: ${escapeHtml(colors.join(", ")||"No definidos")}</p></div></div>
 <div class="operarios-form"><h3>Agregar operario a la tabla</h3><div class="operarios-fields"><label>Fecha<input type="date" id="opDate" value="${new Date().toISOString().slice(0,10)}"></label><label>Turno<select id="opShift"><option>MAÑANA</option><option>TARDE</option><option>NOCHE</option></select></label><label>Color<select id="opColor">${colors.map(c=>`<option>${escapeHtml(c)}</option>`).join("")}</select></label><label class="operator-name-field">Nombre del operario<input id="opName" type="text" placeholder="Nombre y apellido" autocomplete="off"></label></div>
 <div class="table-scroll"><table class="operarios-input-table"><thead><tr><th>Talla</th><th>Inyectadas (INT)</th><th>Malas</th><th>Buenas (auto.)</th></tr></thead><tbody id="operariosSizeInputs">${sizes.map((z,i)=>`<tr data-size-row="${escapeHtml(z)}"><th>${escapeHtml(z)}</th><td><input type="number" min="0" step="1" value="0" data-size="${escapeHtml(z)}" data-kind="injected"></td><td><input type="number" min="0" step="1" value="0" data-size="${escapeHtml(z)}" data-kind="bad"></td><td class="good-value" data-good="${escapeHtml(z)}">0</td></tr>`).join("")}</tbody></table></div>
 <div class="operarios-form-actions"><button class="button primary" id="addOperarioEntry" type="button">＋ Agregar operario a la tabla</button><button class="button secondary" id="clearOperarioForm" type="button">Limpiar campos</button></div><p class="library-footnote">Las buenas se calculan automáticamente: inyectadas menos malas. Las cantidades malas no pueden superar las inyectadas.</p></div>
@@ -1781,7 +2073,7 @@ const persistOperariosDraft=()=>{const quantities={};sizes.forEach(size=>{const 
 ["opDate","opShift","opColor","opName"].forEach(fieldId=>$(fieldId).addEventListener("input",persistOperariosDraft));
 ["opDate","opShift","opColor"].forEach(fieldId=>$(fieldId).addEventListener("change",persistOperariosDraft));
 $("operariosSizeInputs").addEventListener("input",persistOperariosDraft);
-$("closeOperariosLot").addEventListener("click",()=>{detail.hidden=true;activeOperariosProgramId=null;renderOperariosLots();});
+
 $("operariosSizeInputs").addEventListener("input",e=>{const el=e.target;if(!el.matches("input"))return;const size=el.dataset.size;const row=el.closest("tr");const iny=Number(row.querySelector('[data-kind="injected"]').value)||0;const bad=Number(row.querySelector('[data-kind="bad"]').value)||0;row.querySelector(`[data-good="${CSS.escape(size)}"]`).textContent=Math.max(0,iny-bad);});
 $("addOperarioEntry").addEventListener("click",addOperarioEntry);$("clearOperarioForm").addEventListener("click",clearOperarioForm);$("clearOperariosEntries").addEventListener("click",clearOperariosEntries);$("downloadOperariosExcel").addEventListener("click",()=>downloadOperariosExcel(p).catch(e=>{console.error(e);alert("No se pudo generar el Excel. Revisa la plantilla y vuelve a intentar.")}));renderOperariosEntries(p);
 }
@@ -1927,28 +2219,48 @@ function setInventoryStatus(message, state="info") {
 }
 function renderInventoryTable() {
   const body = $("inventoryTableBody");
+  const adjustmentBody = $("inventoryAdjustmentBody");
   let number = 0, total = 0;
-  const html = INVENTORY_REFERENCE_GROUPS.map(group => {
+  const mainParts = [];
+  const adjustmentParts = [];
+  INVENTORY_REFERENCE_GROUPS.forEach(group => {
     const rows = inventoryItems
       .filter(item => inventoryReferenceGroup(item) === group && item.active !== false)
       .sort((a, b) => inventoryReferenceCompare(a, b));
-    if (!rows.length) return "";
-    const groupRows = rows.map(item => {
-      // Las referencias base (I18 A, I18 BL, etc.) son encabezados técnicos:
-      // el nombre visible del bloque ahora es el grupo independiente.
-      if (INVENTORY_PRODUCT_HEADERS.has(item.reference.trim().toLocaleUpperCase("es"))) return "";
+    if (!rows.length) return;
+    const mainRows = [];
+    const adjustmentRows = [];
+    rows.forEach(item => {
+      // Las referencias base (I18 A, I18 BL, etc.) son encabezados técnicos.
+      if (INVENTORY_PRODUCT_HEADERS.has(item.reference.trim().toLocaleUpperCase("es"))) return;
       number++;
       const quantity = Number(item.quantity || 0);
       total += quantity;
-      return `<tr><td>${number}</td><td>${inventoryEscape(item.reference)}</td><td class="inventory-quantity">${quantity.toLocaleString("es-CO")}</td></tr>`;
-    }).join("");
-    if (!groupRows) return "";
-    return `<tr class="inventory-group-row"><th colspan="3">${inventoryEscape(group)}</th></tr>${groupRows}`;
-  }).join("");
-  body.innerHTML = html || '<tr><td colspan="3" class="inventory-empty">No hay referencias registradas.</td></tr>';
+      mainRows.push(`<tr class="inventory-data-row ${number % 2 === 0 ? "inventory-stripe" : ""}">
+        <td>${number}</td>
+        <td>${inventoryEscape(item.reference)}</td>
+        <td class="inventory-quantity-cell"><strong class="inventory-quantity">${quantity.toLocaleString("es-CO")}</strong></td>
+      </tr>`);
+      adjustmentRows.push(`<tr class="inventory-adjustment-data-row ${number % 2 === 0 ? "inventory-stripe" : ""}">
+        <td>
+          <div class="inventory-inline-adjustment" aria-label="Modificar cantidad de ${inventoryEscape(item.reference)}">
+            <select class="inventory-inline-sign" aria-label="Seleccionar sumar o restar" ${inventoryBusy ? "disabled" : ""}>
+              <option value="1">+</option><option value="-1">−</option>
+            </select>
+            <input class="inventory-inline-amount" type="number" min="1" step="1" inputmode="numeric" placeholder="Cantidad" aria-label="Cantidad a modificar para ${inventoryEscape(item.reference)}" data-inventory-inline="${inventoryEscape(item.id)}" ${inventoryBusy ? "disabled" : ""}>
+            <button type="button" class="inventory-inline-update" data-inventory-update="${inventoryEscape(item.id)}" ${inventoryBusy ? "disabled" : ""}>Actualizar</button>
+          </div>
+        </td>
+      </tr>`);
+    });
+    if (!mainRows.length) return;
+    mainParts.push(`<tr class="inventory-group-row"><th colspan="3">${inventoryEscape(group)}</th></tr>${mainRows.join("")}`);
+    adjustmentParts.push(`<tr class="inventory-adjustment-group-row"><th aria-label="${inventoryEscape(group)}"></th></tr>${adjustmentRows.join("")}`);
+  });
+  body.innerHTML = mainParts.join("") || '<tr><td colspan="3" class="inventory-empty">No hay referencias registradas.</td></tr>';
+  adjustmentBody.innerHTML = adjustmentParts.join("") || '<tr><td class="inventory-empty">—</td></tr>';
   $("inventoryGrandTotal").textContent = total.toLocaleString("es-CO");
   renderInventoryReferenceManager();
-  refreshInventoryReferenceSelect();
 }
 async function downloadInventoryExcel() {
   const button = $("downloadInventoryExcelButton");
@@ -2038,34 +2350,6 @@ function renderInventoryReferenceManager() {
     button.addEventListener("click", () => removeInventoryReference(button.dataset.removeInventory));
   });
 }
-function refreshInventoryReferenceSelect() {
-  const select = $("inventoryReferenceSelect");
-  if (!select) return;
-  const current = select.value;
-  const active = inventoryItems.filter(x=>x.active !== false && !INVENTORY_PRODUCT_HEADERS.has(x.reference.trim().toLocaleUpperCase("es"))).sort((a,b)=>INVENTORY_REFERENCE_GROUPS.indexOf(inventoryReferenceGroup(a))-INVENTORY_REFERENCE_GROUPS.indexOf(inventoryReferenceGroup(b)) || inventoryReferenceCompare(a,b));
-  select.innerHTML = '<option value="">Selecciona una referencia</option>' + active.map(item=>`<option value="${inventoryEscape(item.id)}">${inventoryEscape(inventoryReferenceGroup(item))} · ${inventoryEscape(item.reference)}</option>`).join("");
-  if (active.some(x=>x.id===current)) select.value=current;
-  updateInventoryCalculation();
-}
-function selectedInventoryItem() { return inventoryItems.find(x=>x.id===$("inventoryReferenceSelect").value && x.active!==false); }
-function updateInventoryCalculation() {
-  const item = selectedInventoryItem();
-  const current = item ? Number(item.quantity||0) : null;
-  const amountText = $("inventoryDelta").value.trim();
-  const amount = amountText === "" ? null : Number(amountText);
-  const sign = Number($("inventoryDeltaSign").value || 1);
-  const delta = amount === null ? null : Math.abs(amount) * sign;
-  $("inventoryCurrentQuantity").textContent = current === null ? "—" : current.toLocaleString("es-CO");
-  const result = current !== null && delta !== null && Number.isFinite(delta) ? current + delta : null;
-  $("inventoryNewQuantity").textContent = result === null ? "—" : result.toLocaleString("es-CO");
-  const valid = !!item && amount !== null && Number.isInteger(amount) && amount > 0 && result >= 0 && !inventoryBusy;
-  $("saveInventoryQuantity").disabled = !valid;
-  $("inventoryQuantityMessage").textContent = !item ? "Selecciona una referencia." :
-    amountText === "" ? "Elige sumar o restar e indica la cantidad." :
-    !Number.isInteger(amount) || amount <= 0 ? "La cantidad debe ser un número entero mayor que cero." :
-    result < 0 ? "La cantidad final no puede ser negativa." : "Revisa el resultado y pulsa Actualizar inventario.";
-  $("inventoryQuantityMessage").classList.toggle("error", !!item && result !== null && result < 0);
-}
 function openInventoryModal(id) { $(id).hidden = false; }
 function closeInventoryModal(id) { $(id).hidden = true; }
 function renderInventoryMeta(data={}) {
@@ -2138,7 +2422,6 @@ async function removeInventoryReference(id) {
   }
 }
 $("openReferencesButton").addEventListener("click", () => { if (isInventoryOnlyUser()) return; $("newInventoryCategory").innerHTML=INVENTORY_REFERENCE_GROUPS.map(x=>`<option value="${inventoryEscape(x)}">${inventoryEscape(x)}</option>`).join(""); renderInventoryReferenceManager(); openInventoryModal("referencesModal"); });
-$("openQuantityButton").addEventListener("click", () => { $("inventoryQuantityForm").reset(); refreshInventoryReferenceSelect(); updateInventoryCalculation(); openInventoryModal("quantityModal"); });
 $("downloadInventoryExcelButton").addEventListener("click", downloadInventoryExcel);
 document.querySelectorAll("[data-close-inventory-modal]").forEach(button=>button.addEventListener("click",()=>closeInventoryModal(button.dataset.closeInventoryModal)));
 document.querySelectorAll(".inventory-modal-backdrop").forEach(backdrop=>backdrop.addEventListener("click",event=>{if(event.target===backdrop)closeInventoryModal(backdrop.id)}));
@@ -2159,48 +2442,69 @@ $("addInventoryReferenceForm").addEventListener("submit", async event => {
     $("newInventoryReference").value="";
   } catch(error) { console.error(error); alert("No se pudo agregar la referencia. Verifica los permisos de Firestore."); }
 });
-function setInventoryAdjustmentSign(sign) {
-  $("inventoryDeltaSign").value = String(sign);
-  document.querySelectorAll("[data-inventory-sign]").forEach(button => {
-    const active = Number(button.dataset.inventorySign) === Number(sign);
-    button.classList.toggle("is-active", active);
-    button.setAttribute("aria-pressed", String(active));
-  });
-  updateInventoryCalculation();
-}
-document.querySelectorAll("[data-inventory-sign]").forEach(button => button.addEventListener("click", () => setInventoryAdjustmentSign(button.dataset.inventorySign)));
-$("inventoryReferenceSelect").addEventListener("change",()=>{$("inventoryDelta").value="";setInventoryAdjustmentSign(1);});
-$("inventoryDelta").addEventListener("input",updateInventoryCalculation);
-$("inventoryQuantityForm").addEventListener("submit",async event=>{
-  event.preventDefault();
-  const item=selectedInventoryItem();
-  const amount=Number($("inventoryDelta").value);
-  const delta=amount * Number($("inventoryDeltaSign").value || 1);
-  if(!item || !Number.isInteger(amount) || amount<=0) return;
-  inventoryBusy=true; updateInventoryCalculation();
-  const movementRef=doc(collection(db,INVENTORY_MOVEMENTS));
-  const ref=doc(db,INVENTORY_COLLECTION,item.id);
-  const meta=doc(db,INVENTORY_META_COLLECTION,INVENTORY_META_ID);
-  try {
-    await runTransaction(db,async transaction=>{
-      const snap=await transaction.get(ref);
-      if(!snap.exists() || snap.data().active===false) throw new Error("La referencia ya no está disponible.");
-      const previous=Number(snap.data().quantity||0);
-      const next=previous+delta;
-      if(next<0) throw new Error("La cantidad no puede quedar negativa. Actualiza la pantalla y vuelve a intentar.");
-      transaction.update(ref,{quantity:next,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.email||"Usuario"});
-      transaction.set(movementRef,{referenceId:item.id,reference:item.reference,category:item.category,previous,delta,result:next,type:delta>0?"entrada":"salida",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
-      transaction.set(meta,{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
-    });
-    closeInventoryModal("quantityModal");
-    $("inventoryQuantityForm").reset();
-    setInventoryAdjustmentSign(1);
-  } catch(error) {
-    console.error(error); alert(error.message||"No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");
-  } finally {
-    inventoryBusy=false; updateInventoryCalculation();
+async function commitInlineInventoryAdjustment(itemId, sign, amount, input) {
+  const item = inventoryItems.find(x => x.id === itemId && x.active !== false);
+  if (!item || !inventoryReady || inventoryBusy) return;
+  if (!Number.isInteger(amount) || amount <= 0) {
+    alert("Escribe una cantidad entera mayor que cero.");
+    input?.focus();
+    return;
   }
+  const delta = amount * sign;
+  const current = Number(item.quantity || 0);
+  const preview = current + delta;
+  if (preview < 0) {
+    alert("La cantidad no puede quedar negativa. Revisa el valor que deseas retirar.");
+    input?.focus();
+    return;
+  }
+  // El botón Actualizar aplica el movimiento directamente, sin confirmación adicional.
+  inventoryBusy = true;
+  document.querySelectorAll(".inventory-inline-sign,.inventory-inline-amount,.inventory-inline-update").forEach(control => control.disabled = true);
+  const movementRef = doc(collection(db, INVENTORY_MOVEMENTS));
+  const ref = doc(db, INVENTORY_COLLECTION, item.id);
+  const meta = doc(db, INVENTORY_META_COLLECTION, INVENTORY_META_ID);
+  try {
+    await runTransaction(db, async transaction => {
+      const snap = await transaction.get(ref);
+      if (!snap.exists() || snap.data().active === false) throw new Error("La referencia ya no está disponible.");
+      const previous = Number(snap.data().quantity || 0);
+      if (previous !== current) throw new Error("La existencia cambió mientras confirmabas. Revisa la nueva cantidad e inténtalo otra vez.");
+      const next = previous + delta;
+      if (next < 0) throw new Error("La cantidad no puede quedar negativa. Actualiza la pantalla y vuelve a intentar.");
+      transaction.update(ref, {quantity: next, updatedAt: serverTimestamp(), updatedBy: auth.currentUser?.email || "Usuario"});
+      transaction.set(movementRef, {referenceId: item.id, reference: item.reference, category: item.category, previous, delta, result: next, type: delta > 0 ? "entrada" : "salida", user: auth.currentUser?.email || "Usuario", createdAt: serverTimestamp()});
+      transaction.set(meta, {lastUser: auth.currentUser?.email || "Usuario", updatedAt: serverTimestamp()}, {merge: true});
+    });
+    setInventoryStatus(`Movimiento guardado: ${item.reference}`, "success");
+  } catch (error) {
+    console.error(error);
+    alert(error.message || "No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");
+  } finally {
+    inventoryBusy = false;
+    renderInventoryTable();
+  }
+}
+
+// El botón Actualizar guarda el ajuste directamente, sin ventana de confirmación.
+$("inventoryAdjustmentBody").addEventListener("click", event => {
+  const button = event.target.closest(".inventory-inline-update");
+  if (!button) return;
+  const row = button.closest("tr");
+  const input = row?.querySelector(".inventory-inline-amount");
+  const sign = Number(row?.querySelector(".inventory-inline-sign")?.value || 1);
+  const amount = Number(input?.value);
+  commitInlineInventoryAdjustment(button.dataset.inventoryUpdate, sign, amount, input);
 });
+
+// Enter también activa Actualizar como atajo, sin confirmación adicional.
+$("inventoryAdjustmentBody").addEventListener("keydown", event => {
+  const input = event.target.closest(".inventory-inline-amount");
+  if (!input || event.key !== "Enter") return;
+  event.preventDefault();
+  input.closest("tr")?.querySelector(".inventory-inline-update")?.click();
+});
+
 $("inventoryBack").addEventListener("click",showHome);
 
 
@@ -2218,6 +2522,10 @@ let materialUnsubscribe = null;
 let materialMetaUnsubscribe = null;
 let materialReady = false;
 let materialBusy = false;
+// Agrupa toques rápidos sobre la misma celda para enviar una sola actualización a Firebase.
+const materialPendingAdjustments = new Map();
+const materialAdjustmentTimers = new Map();
+const MATERIAL_ADJUSTMENT_DEBOUNCE_MS = 6 * 1000; // 6 segundos de inactividad
 function materialDate(value) {
   if (!value) return "—";
   const date = value.toDate ? value.toDate() : new Date(value);
@@ -2235,12 +2543,16 @@ function renderMaterialMeta(data={}) {
 function sortedMaterialItems() {
   return materialItems.filter(x=>x.active!==false).sort((a,b)=>a.color.localeCompare(b.color,"es") || a.reference.localeCompare(b.reference,"es"));
 }
+function materialPendingKey(itemId, measureKey) { return `${itemId}::${measureKey}`; }
+function materialDisplayedValue(item, measureKey) {
+  return Number(item[measureKey] || 0) + Number(materialPendingAdjustments.get(materialPendingKey(item.id, measureKey)) || 0);
+}
 function renderMaterialTable() {
   const items=sortedMaterialItems(), body=$("materialTableBody");
   if (!items.length) body.innerHTML='<tr><td colspan="7" class="inventory-empty">Aún no hay referencias registradas. Usa “Modificar referencias” para agregar la primera.</td></tr>';
-  else body.innerHTML=items.map((item,index)=>`<tr><td>${index+1}</td><td>${inventoryEscape(item.color)}</td><td>${inventoryEscape(item.reference)}</td>${MATERIAL_MEASURES.map(m=>`<td class="inventory-quantity">${Number(item[m.key]||0).toLocaleString("es-CO")}</td>`).join("")}</tr>`).join("");
+  else body.innerHTML=items.map((item,index)=>`<tr><td>${index+1}</td><td>${inventoryEscape(item.color)}</td><td>${inventoryEscape(item.reference)}</td>${MATERIAL_MEASURES.map(m=>`<td class="inventory-quantity"><div class="material-quantity-cell"><button type="button" class="material-cell-adjust material-cell-minus" data-material-item="${inventoryEscape(item.id)}" data-material-measure="${m.key}" data-material-sign="-1" aria-label="Restar una unidad de ${m.label} en ${inventoryEscape(item.reference)}">−</button><strong>${materialDisplayedValue(item,m.key).toLocaleString("es-CO")}</strong><button type="button" class="material-cell-adjust material-cell-plus" data-material-item="${inventoryEscape(item.id)}" data-material-measure="${m.key}" data-material-sign="1" aria-label="Agregar una unidad de ${m.label} a ${inventoryEscape(item.reference)}">+</button></div></td>`).join("")}</tr>`).join("");
   MATERIAL_MEASURES.forEach(m=>{
-    const total=items.reduce((sum,item)=>sum+Number(item[m.key]||0),0);
+    const total=items.reduce((sum,item)=>sum+materialDisplayedValue(item,m.key),0);
     $(`materialTotal${m.key.toUpperCase()}`).textContent=total.toLocaleString("es-CO");
   });
 }
@@ -2264,8 +2576,8 @@ function refreshMaterialReferenceSelect() {
 function selectedMaterialItem() { return materialItems.find(x=>x.id===$("materialReferenceSelect").value && x.active!==false); }
 function updateMaterialCalculation() {
   const item=selectedMaterialItem(), measure=$("materialMeasureSelect").value;
-  const showMeasure=!!item;
-  $("materialMeasureLabel").hidden=!showMeasure;
+  $("materialReferenceField").hidden=true;
+  $("materialMeasureLabel").hidden=true;
   const showCalculation=!!item && !!measure;
   $("materialCalculation").hidden=!showCalculation;
   const current=showCalculation?Number(item[measure]||0):null;
@@ -2326,8 +2638,63 @@ function startMaterialInventory() {
   });
   materialMetaUnsubscribe=onSnapshot(doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID),snap=>renderMaterialMeta(snap.exists()?snap.data():{}),error=>console.error(error));
 }
+// Ajustes rápidos: los toques seguidos se agrupan y se envían juntos a Firebase.
+async function flushMaterialAdjustment(key) {
+  materialAdjustmentTimers.delete(key);
+  const delta=Number(materialPendingAdjustments.get(key)||0);
+  if (!delta) return;
+  materialPendingAdjustments.delete(key);
+  const [itemId,measureKey]=key.split("::");
+  const item=materialItems.find(x=>x.id===itemId&&x.active!==false);
+  const measure=MATERIAL_MEASURES.find(x=>x.key===measureKey);
+  if (!item||!measure) { renderMaterialTable(); return; }
+  const movementRef=doc(collection(db,MATERIAL_MOVEMENTS));
+  const ref=doc(db,MATERIAL_COLLECTION,item.id);
+  const meta=doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID);
+  try {
+    await runTransaction(db,async transaction=>{
+      const snap=await transaction.get(ref);
+      if(!snap.exists()||snap.data().active===false)throw new Error("La referencia ya no está disponible.");
+      const previous=Number(snap.data()[measure.key]||0),next=previous+delta;
+      if(next<0)throw new Error("No hay existencias suficientes para realizar ese descuento.");
+      transaction.update(ref,{[measure.key]:next,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.email||"Usuario"});
+      transaction.set(movementRef,{
+        referenceId:item.id,color:item.color,reference:item.reference,
+        measure:measure.key,measureLabel:measure.label,previous,delta,result:next,
+        type:delta>0?"entrada":"salida",user:auth.currentUser?.email||"Usuario",
+        createdAt:serverTimestamp(),units:Math.abs(delta)
+      });
+      transaction.set(meta,{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+    });
+  } catch(error) {
+    console.error("No se pudo actualizar el inventario de material:",error);
+    alert(error.message||"No se pudo actualizar la existencia. Verifica la conexión y los permisos de Firebase.");
+  } finally {
+    renderMaterialTable();
+    if(materialPendingAdjustments.has(key)) scheduleMaterialAdjustment(key);
+  }
+}
+function scheduleMaterialAdjustment(key) {
+  const previousTimer=materialAdjustmentTimers.get(key);
+  if(previousTimer)clearTimeout(previousTimer);
+  materialAdjustmentTimers.set(key,setTimeout(()=>flushMaterialAdjustment(key),MATERIAL_ADJUSTMENT_DEBOUNCE_MS));
+}
+$("materialTableBody").addEventListener("click",event=>{
+  const button=event.target.closest("[data-material-item][data-material-measure][data-material-sign]");
+  if(!button||!materialReady)return;
+  const item=materialItems.find(x=>x.id===button.dataset.materialItem&&x.active!==false);
+  const measure=MATERIAL_MEASURES.find(x=>x.key===button.dataset.materialMeasure);
+  const delta=Number(button.dataset.materialSign);
+  if(!item||!measure||![-1,1].includes(delta))return;
+  const key=materialPendingKey(item.id,measure.key);
+  const projected=materialDisplayedValue(item,measure.key)+delta;
+  if(projected<0)return;
+  materialPendingAdjustments.set(key,Number(materialPendingAdjustments.get(key)||0)+delta);
+  renderMaterialTable();
+  scheduleMaterialAdjustment(key);
+});
+
 $("openMaterialReferencesButton").addEventListener("click",()=>{if(isInventoryOnlyUser())return;renderMaterialReferenceManager();openInventoryModal("materialReferencesModal");});
-$("openMaterialQuantityButton").addEventListener("click",()=>{$("materialQuantityForm").reset();$("materialMeasureLabel").hidden=true;$("materialCalculation").hidden=true;refreshMaterialReferenceSelect();updateMaterialCalculation();openInventoryModal("materialQuantityModal");});
 $("downloadMaterialExcelButton").addEventListener("click",downloadMaterialExcel);
 $("materialInventoryBack").addEventListener("click",showHome);
 $("addMaterialReferenceForm").addEventListener("submit",async event=>{
@@ -2370,7 +2737,7 @@ $("materialQuantityForm").addEventListener("submit",async event=>{
       transaction.set(movementRef,{referenceId:item.id,color:item.color,reference:item.reference,measure,measureLabel:MATERIAL_MEASURES.find(m=>m.key===measure).label,previous,delta,result:next,type:delta>0?"entrada":"salida",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
       transaction.set(meta,{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
     });
-    closeInventoryModal("materialQuantityModal");$("materialQuantityForm").reset();setMaterialAdjustmentSign(1);
+    closeInventoryModal("materialQuantityModal");$("materialQuantityForm").reset();$("materialQuickContext").textContent="";setMaterialAdjustmentSign(1);
   }catch(error){console.error(error);alert(error.message||"No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");}
   finally{materialBusy=false;updateMaterialCalculation();}
 });

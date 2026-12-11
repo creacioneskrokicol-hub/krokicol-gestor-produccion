@@ -84,7 +84,12 @@
         <input id="productionBackupFile" type="file" accept="application/json,.json" hidden>
       </div>
       <p class="backup-status" id="backupStatus" role="status"></p>
-    </section>
+      <button class="signature-home-button" data-section="firma-digital" type="button">
+        <span class="signature-home-icon" aria-hidden="true">✍</span>
+        <span><strong>Firma Digital</strong><small>Realiza y guarda una firma táctil o con mouse</small></span>
+        <span class="module-status">Disponible</span>
+      </button>
+        </section>
     <div class="home-footer">
       <p>KROKICOL · Herramienta interna de apoyo a producción</p>
     </div>
@@ -92,6 +97,29 @@
 
 
   
+<main class="signature-screen" id="signatureView" hidden>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>FIRMA DIGITAL</small></div></div>
+    <button class="back-home" id="signatureBack" type="button">← Menú principal</button>
+  </header>
+  <section class="signature-container">
+    <div class="signature-heading">
+      <div><p class="eyebrow">REGISTRO INTERNO</p><h1>Firma Digital</h1><p class="muted">Firma dentro del recuadro y guarda el resultado para consultarlo después.</p></div>
+    </div>
+    <section class="signature-card" aria-label="Área de firma">
+      <div class="signature-card-heading"><div><strong>Área de firma</strong><small>Usa el dedo, un lápiz táctil o el mouse.</small></div><span class="signature-pen-icon" aria-hidden="true">✍</span></div>
+      <div class="signature-canvas-wrap"><canvas id="signatureCanvas" aria-label="Lienzo para realizar la firma" tabindex="0"></canvas><span class="signature-placeholder" id="signaturePlaceholder">Firma aquí</span></div>
+      <div class="signature-actions">
+        <p class="signature-status" id="signatureStatus" role="status">Cargando firma guardada…</p>
+        <div class="signature-buttons"><button class="button secondary" id="clearSignatureButton" type="button">↻ Actualizar</button><button class="button primary" id="saveSignatureButton" type="button" disabled>Guardar firma</button></div>
+      </div>
+    </section>
+    <p class="signature-footnote">La firma se guarda en Firebase y estará disponible en los dispositivos autorizados.</p>
+  </section>
+</main>
+
+  
+
 <main class="program-screen" id="lotsView" hidden>
   <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>CONTROL ANUAL DE LOTES</small></div></div><button class="back-home" id="lotsBack" type="button">← Menú principal</button></header>
   <section class="program-container">
@@ -119,12 +147,14 @@
 <main class="program-screen" id="programacionView" hidden>
 <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>PROGRAMACIÓN DE LOTES</small></div></div><button class="back-home" id="programBack" type="button">← Menú principal</button></header>
 <section class="program-container" id="programListView"><div class="program-heading"><div><p class="eyebrow">GESTIÓN DE LOTES</p><h1>PROGRAMACIÓN</h1><p class="muted">Consulta y administra las programaciones registradas.</p></div><button class="button primary" id="newProgramButton">＋ AÑADIR PROGRAMACIÓN</button></div><h2 class="list-title">Lotes registrados</h2><div class="lot-list" id="lotList"></div><p class="program-footnote">Los lotes se sincronizan entre los dispositivos autorizados mediante Firebase.</p></section>
+<div id="programEditorHomeSlot"></div>
 <section class="program-container editor-container" id="programEditorView" hidden><div class="editor-heading"><div><p class="eyebrow">PROGRAMACIÓN DEL LOTE</p><h1 id="editorTitle">Nueva programación</h1><p class="muted">Completa los datos que utilizarán las demás categorías.</p></div><button class="back-home dark-back" id="backToLots">← Volver a lotes</button></div>
 <div class="program-card"><div class="reference-lot-grid"><label>Referencia<input id="pReference" list="referenceSuggestions" placeholder="Ej. M15 PG" required></label><datalist id="referenceSuggestions"></datalist><label>Número de lote<input id="pLot" placeholder="Ej. 2611155" autocomplete="off" required></label></div><div class="general-grid"><label>Fecha de inicio<input id="pStartDate" type="date"></label><label>Fecha de finalización<input id="pEndDate" type="date"></label><label>Tallas<input id="pSizes" placeholder="Ej. 39, 40, 41, 42, 43, 44"></label><label>Fecha de programación<input id="pProgramDate" type="date"></label></div></div>
 <div class="program-card"><div class="table-scroll"><table class="program-table main-program-table"><thead><tr><th rowspan="2">COLOR</th><th rowspan="2">RFE</th><th colspan="2">MEZCLA</th><th rowspan="2">PROGRAMACIÓN</th><th rowspan="2">OBSERVACIONES</th></tr><tr><th class="mix-s"><input id="pMixSLabel" class="mix-label-input" type="text" value="S" aria-label="Nombre de mezcla S" maxlength="12"></th><th class="mix-l"><input id="pMixLLabel" class="mix-label-input" type="text" value="L" aria-label="Nombre de mezcla L" maxlength="12"></th></tr></thead><tbody id="mainColorRows"></tbody></table></div><div class="color-row-controls"><button class="button small-button secondary" id="addColorRow" type="button">＋ Agregar color</button><span class="muted">Puedes agregar o quitar colores según la referencia.</span></div></div>
 <div class="format-picker-area"><button class="button outline" id="openFormatPicker">＋ ELEGIR FORMATOS</button><div class="selected-format-chips" id="selectedFormatChips"></div></div>
-<div class="program-card format-program-card" id="capelladaProgramCard" hidden><h2>CAPELLADA</h2><div class="table-scroll"><table class="program-table small-program-table"><thead><tr><th>COLOR</th><th>PROGRAMACIÓN</th></tr></thead><tbody id="capelladaRows"></tbody></table></div></div>
-<div class="program-card format-program-card" id="correasProgramCard" hidden><h2>CORREAS</h2><div class="table-scroll"><table class="program-table small-program-table"><thead><tr><th>COLOR</th><th>PROGRAMACIÓN</th></tr></thead><tbody id="correasRows"></tbody></table></div></div>
+<div class="program-card format-program-card" id="capelladaProgramCard" hidden><h2>CAPELLADA</h2><div class="table-scroll"><table class="program-table small-program-table"><thead><tr><th>COLOR</th><th>PROGRAMACIÓN</th><th></th></tr></thead><tbody id="capelladaRows"></tbody></table></div><div class="color-row-controls"><button class="button small-button secondary" id="capelladaAddColor" type="button">＋ Agregar color</button></div></div>
+<div class="program-card format-program-card" id="correasProgramCard" hidden><h2>CORREAS</h2><div class="table-scroll"><table class="program-table small-program-table"><thead><tr><th>COLOR</th><th>PROGRAMACIÓN</th><th></th></tr></thead><tbody id="correasRows"></tbody></table></div><div class="color-row-controls"><button class="button small-button secondary" id="correasAddColor" type="button">＋ Agregar color</button></div></div>
+<div class="program-card format-program-card" id="correasPlastisolProgramCard" hidden><h2>CORREAS PLASTISOL</h2><div class="table-scroll"><table class="program-table small-program-table"><thead><tr><th>COLOR</th><th>PROGRAMACIÓN</th><th></th></tr></thead><tbody id="correasPlastisolRows"></tbody></table></div><div class="color-row-controls"><button class="button small-button secondary" id="correasPlastisolAddColor" type="button">＋ Agregar color</button></div></div>
 <div class="editor-actions"><button class="button secondary" id="saveProgramButton">Guardar programación</button><button class="button primary" id="finishProgramButton">Terminar lote y descargar todo</button></div><p class="program-footnote" id="editorMessage" role="status"></p></section></main>
 <div class="modal-backdrop" id="formatModal" hidden><section class="format-modal" role="dialog" aria-modal="true"><div class="modal-heading"><div><p class="eyebrow">FORMATOS DEL LOTE</p><h2>Elegir formatos</h2></div><button class="modal-close" id="closeFormatModal">×</button></div><p class="muted">Selecciona las áreas que se utilizarán en este lote.</p><div class="format-choice-grid" id="formatChoiceGrid"></div><div class="modal-actions"><button class="button secondary" id="cancelFormatSelection">Cancelar</button><button class="button primary" id="confirmFormatSelection">Confirmar selección</button></div></section></div>
 
@@ -220,7 +250,6 @@
       <div><p class="eyebrow">CONTROL DE EXISTENCIAS</p><h1>INVENTARIO</h1><p class="muted">Consulta y actualiza las cajas disponibles por referencia.</p></div>
       <div class="inventory-actions">
         <button class="button secondary" id="openReferencesButton" type="button">＋ Modificar referencias</button>
-        <button class="button primary" id="openQuantityButton" type="button">＋ / − Modificar cantidad</button>
         <button class="button secondary" id="downloadInventoryExcelButton" type="button">↓ Descargar Excel</button>
       </div>
     </div>
@@ -232,11 +261,18 @@
     <section class="inventory-table-card">
       <div class="inventory-table-title"><p class="eyebrow">EXISTENCIAS</p><h2>INVENTARIO CAJAS</h2></div>
       <div class="inventory-table-scroll">
-        <table class="inventory-table">
-          <thead><tr><th>N.º</th><th>REFERENCIA</th><th>CANTIDAD</th></tr></thead>
-          <tbody id="inventoryTableBody"><tr><td colspan="3" class="inventory-empty">Cargando referencias…</td></tr></tbody>
-          <tfoot><tr><th colspan="2">TOTAL DE CAJAS</th><th id="inventoryGrandTotal">0</th></tr></tfoot>
-        </table>
+        <div class="inventory-table-layout">
+          <table class="inventory-table inventory-main-table">
+            <thead><tr><th>N.º</th><th>REFERENCIA</th><th>CANTIDAD</th></tr></thead>
+            <tbody id="inventoryTableBody"><tr><td colspan="3" class="inventory-empty">Cargando referencias…</td></tr></tbody>
+            <tfoot><tr><th colspan="2">TOTAL DE CAJAS</th><th id="inventoryGrandTotal">0</th></tr></tfoot>
+          </table>
+          <table class="inventory-adjustment-table" aria-label="Ajuste de cantidad por referencia">
+            <thead><tr><th>AJUSTE DE CANTIDAD</th></tr></thead>
+            <tbody id="inventoryAdjustmentBody"><tr><td class="inventory-empty">—</td></tr></tbody>
+            <tfoot><tr><th aria-label="Sin ajuste"></th></tr></tfoot>
+          </table>
+        </div>
       </div>
     </section>
     <p class="inventory-footnote">Los cambios se comparten en tiempo real entre los usuarios autorizados. Este inventario funciona de manera independiente de las demás categorías.</p>
@@ -253,7 +289,6 @@
       <div><p class="eyebrow">CONTROL DE EXISTENCIAS</p><h1>INVENTARIO DE MATERIAL</h1><p class="muted">Consulta y actualiza las existencias por color, referencia y medida.</p></div>
       <div class="inventory-actions">
         <button class="button secondary" id="openMaterialReferencesButton" type="button">＋ Modificar referencias</button>
-        <button class="button primary" id="openMaterialQuantityButton" type="button">＋ / − Modificar cantidad</button>
         <button class="button secondary" id="downloadMaterialExcelButton" type="button">↓ Descargar Excel</button>
       </div>
     </div>
@@ -300,15 +335,16 @@
   <section class="inventory-modal quantity-modal" role="dialog" aria-modal="true" aria-labelledby="materialQuantityModalTitle">
     <div class="inventory-modal-heading"><div><p class="eyebrow">ACTUALIZAR EXISTENCIAS</p><h2 id="materialQuantityModalTitle">Modificar cantidad</h2></div><button class="modal-close" data-close-inventory-modal="materialQuantityModal" type="button" aria-label="Cerrar">×</button></div>
     <form id="materialQuantityForm" class="inventory-form">
-      <label>Elige una referencia<select id="materialReferenceSelect" required><option value="">Selecciona una referencia</option></select></label>
+      <label id="materialReferenceField" hidden>Elige una referencia<select id="materialReferenceSelect" required><option value="">Selecciona una referencia</option></select></label>
+      <p class="material-quick-context" id="materialQuickContext"></p>
       <label id="materialMeasureLabel" hidden>¿Qué medida deseas modificar?<select id="materialMeasureSelect"><option value="">Selecciona una medida</option><option value="l175">L 1.75</option><option value="s145">S 1.45</option><option value="l19">L 1.9</option><option value="s15">S 1.5</option></select></label>
       <div class="inventory-calculation" id="materialCalculation" hidden>
         <div><span>Actual</span><strong id="materialCurrentQuantity">—</strong></div>
-        <div class="inventory-adjustment-field"><span>Tipo de modificación</span><div class="inventory-adjustment-toggle" role="group" aria-label="Tipo de modificación"><button type="button" class="inventory-adjustment-option is-active" data-material-sign="1" aria-pressed="true">＋ Sumar</button><button type="button" class="inventory-adjustment-option" data-material-sign="-1" aria-pressed="false">− Restar</button></div><input id="materialDeltaSign" type="hidden" value="1"><label class="inventory-adjustment-amount">Cantidad<input id="materialDelta" type="number" min="1" step="1" inputmode="numeric" placeholder="Ej. 10" required></label></div>
+        <div class="inventory-adjustment-field"><span id="materialAdjustmentType">Cantidad a agregar</span><input id="materialDeltaSign" type="hidden" value="1"><label class="inventory-adjustment-amount">Cantidad<input id="materialDelta" type="number" min="1" step="1" inputmode="numeric" placeholder="Ej. 10" required></label></div>
         <div><span>Resultado</span><strong id="materialNewQuantity">—</strong></div>
       </div>
       <p class="inventory-validation" id="materialQuantityMessage">Selecciona una referencia.</p>
-      <button class="button primary" id="saveMaterialQuantity" type="submit" disabled>Actualizar inventario</button>
+      <button class="button primary" id="saveMaterialQuantity" type="submit" disabled>Actualizar</button>
     </form>
   </section>
 </div>
@@ -327,21 +363,7 @@
   </section>
 </div>
 
-<div class="inventory-modal-backdrop" id="quantityModal" hidden>
-  <section class="inventory-modal quantity-modal" role="dialog" aria-modal="true" aria-labelledby="quantityModalTitle">
-    <div class="inventory-modal-heading"><div><p class="eyebrow">ACTUALIZAR EXISTENCIAS</p><h2 id="quantityModalTitle">Modificar cantidad</h2></div><button class="modal-close" data-close-inventory-modal="quantityModal" type="button" aria-label="Cerrar">×</button></div>
-    <form id="inventoryQuantityForm" class="inventory-form">
-      <label>Elige una referencia<select id="inventoryReferenceSelect" required><option value="">Selecciona una referencia</option></select></label>
-      <div class="inventory-calculation">
-        <div><span>Actual</span><strong id="inventoryCurrentQuantity">—</strong></div>
-        <div class="inventory-adjustment-field"><span>Tipo de modificación</span><div class="inventory-adjustment-toggle" role="group" aria-label="Tipo de modificación"><button type="button" class="inventory-adjustment-option is-active" data-inventory-sign="1" aria-pressed="true">＋ Sumar</button><button type="button" class="inventory-adjustment-option" data-inventory-sign="-1" aria-pressed="false">− Restar</button></div><input id="inventoryDeltaSign" type="hidden" value="1"><label class="inventory-adjustment-amount">Cantidad<input id="inventoryDelta" type="number" min="1" step="1" inputmode="numeric" placeholder="Ej. 10" required></label></div>
-        <div><span>Resultado</span><strong id="inventoryNewQuantity">—</strong></div>
-      </div>
-      <p class="inventory-validation" id="inventoryQuantityMessage">Escribe una cantidad positiva para sumar o negativa para restar.</p>
-      <button class="button primary" id="saveInventoryQuantity" type="submit" disabled>Actualizar inventario</button>
-    </form>
-  </section>
-</div>
+
 
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
   <script type="module" src="app.js"></script>

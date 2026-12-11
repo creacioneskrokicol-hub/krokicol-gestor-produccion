@@ -213,6 +213,30 @@ h1{font-size:clamp(30px,4vw,42px);margin:0 0 9px;letter-spacing:-1.2px}
 @media(max-width:760px){.inventory-container{margin:28px auto;padding:0 14px 35px}.inventory-heading{align-items:flex-start;flex-direction:column}.inventory-actions{width:100%}.inventory-actions button{flex:1}.inventory-sync{margin-left:0}.inventory-reference-manager{grid-template-columns:1fr}}
 @media(max-width:480px){.inventory-calculation{grid-template-columns:1fr}.inventory-modal{padding:18px}.inventory-actions{flex-direction:column}.inventory-actions button{width:100%}}
 
+
+/* Panel de ajustes separado: mantiene la tabla principal limpia y alinea un control por fila. */
+.inventory-table-layout{display:grid;grid-template-columns:minmax(520px,1fr) 260px;align-items:stretch;min-width:780px}
+.inventory-main-table{width:100%;min-width:520px}
+.inventory-adjustment-table{width:260px;table-layout:fixed;border-collapse:collapse}
+.inventory-adjustment-table th,.inventory-adjustment-table td{border:1px solid #18201e;padding:9px 8px;text-align:center;font-size:12px;height:42px;box-sizing:border-box}
+.inventory-adjustment-table thead th{background:#eaf1ed;color:#173d35;font-weight:800;white-space:nowrap}
+.inventory-adjustment-table tbody td{background:#fff}
+.inventory-adjustment-table .inventory-adjustment-group-row th{background:#d8e8f2;padding:8px;height:34px}
+.inventory-adjustment-table .inventory-adjustment-data-row:nth-child(even) td{background:#f5f6f5}
+.inventory-adjustment-table tfoot th{background:#fff2d2;height:39px}
+.inventory-quantity-cell{min-width:105px;font-variant-numeric:tabular-nums}
+.inventory-quantity{font-weight:800;font-variant-numeric:tabular-nums}
+.inventory-inline-adjustment{display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.inventory-inline-sign{height:31px;width:48px;padding:0 7px;border:1px solid #cbdcd3;border-radius:7px;background:#edf4f0;color:#173d35;font-size:14px;font-weight:900;cursor:pointer}
+.inventory-inline-amount{width:94px;height:31px;padding:0 8px;border:1px solid #cbdcd3;border-radius:7px;background:#fff;color:#18201e;font-size:12px;font-weight:700;font-family:inherit;text-align:center;outline:none}
+.inventory-inline-amount:focus,.inventory-inline-sign:focus{border-color:#176b58;box-shadow:0 0 0 2px #176b5820}
+.inventory-inline-amount::placeholder{color:#9aa8a1;font-weight:500}
+.inventory-inline-update{height:31px;padding:0 10px;border:1px solid #173d35;border-radius:7px;background:#173d35;color:#fff;font:inherit;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap}
+.inventory-inline-update:hover{background:#20584c}
+.inventory-inline-update:disabled{opacity:.5;cursor:wait}
+.inventory-inline-sign:disabled,.inventory-inline-amount:disabled{opacity:.5;cursor:wait}
+@media(max-width:760px){.inventory-table-layout{min-width:780px}.inventory-inline-update{height:34px}}
+
 /* Encabezados de producto dentro del inventario: mismo tratamiento visual que las categorías. */
 .inventory-table .inventory-product-header th{background:#d8e8f2!important;color:#152c3c!important;text-align:center;font-size:12px;font-weight:800;letter-spacing:.4px;padding:8px}
 
@@ -609,3 +633,89 @@ body.modal-open{overflow:hidden}
 .session-actions .lots-quick-access:hover{background:#edf3ef;border-color:#c6d8ce;transform:translateY(-1px)}
 .session-actions .lots-quick-access span{font-size:15px;color:var(--green2);line-height:1}
 @media(max-width:720px){.session-actions .lots-quick-access{min-height:32px;padding:6px 11px;font-size:10px}}
+/* Colores configurables e independientes por formato de programación */
+.area-color-input{text-align:center!important;font-weight:500!important;min-height:38px!important}
+.area-remove-cell{width:42px}
+.area-remove-cell .remove-color{border:0;background:#f8e9e7;color:#9d3029;border-radius:6px;width:28px;height:28px;font-size:19px;line-height:1;cursor:pointer}
+.area-remove-cell .remove-color:disabled{opacity:.45;cursor:not-allowed}
+
+.inventory-main-table tbody tr.inventory-data-row.inventory-stripe td{background:#f5f6f5}
+.inventory-adjustment-table tbody tr.inventory-adjustment-data-row.inventory-stripe td{background:#f5f6f5}
+
+/* Ajustes rápidos por celda en Inventario de Material. */
+.material-quantity-cell{display:grid;grid-template-columns:22px minmax(28px,1fr) 22px;align-items:center;justify-content:center;gap:5px;min-height:28px;max-width:112px;margin:0 auto}
+.material-quantity-cell>strong{min-width:0;text-align:center;font-weight:900;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.material-cell-adjust{width:22px;height:22px;padding:0;border:1px solid #cbdcd3;border-radius:6px;background:#edf4f0;color:#173d35;font:inherit;font-size:13px;line-height:1;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .15s,border-color .15s}
+.material-cell-adjust:hover{background:#dcebe3;border-color:#91b7a5}
+.material-cell-minus{color:#a3443b;background:#fbefed;border-color:#efd0cb}
+.material-cell-minus:hover{background:#f7dfdc;border-color:#dca9a1}
+.material-cell-adjust:disabled{opacity:.45;cursor:wait}
+@media(max-width:560px){.material-quantity-cell{grid-template-columns:20px minmax(24px,1fr) 20px;gap:3px}.material-cell-adjust{width:20px;height:20px;font-size:12px}}
+
+
+/* Programación de lotes en acordeón: la referencia abre/cierra su detalle en línea. */
+.lot-row{display:block;padding:0;overflow:hidden}
+.lot-row-main{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:17px 20px}
+.lot-name-toggle{appearance:none;border:0;background:transparent;padding:0;text-align:left;color:var(--ink);cursor:pointer;font:inherit;font-size:16px;font-weight:800}
+.lot-name-toggle:hover{color:var(--green)}
+.lot-inline-details{border-top:1px solid var(--line);padding:12px 16px 18px;background:#fbfcfb}
+.lot-inline-details .editor-container{max-width:none;padding:0;margin:0}
+.lot-inline-details .editor-heading{padding:8px 4px}
+.lot-inline-details .program-card{margin:12px 0}
+.lot-row-open{border-color:var(--green2);box-shadow:0 5px 18px #163b320c}
+
+/* Toda la franja de cada lote funciona como área desplegable. */
+.lot-row-main.lot-row-toggle{cursor:pointer;transition:background .15s ease}
+.lot-row-main.lot-row-toggle:hover{background:#f6faf7}
+.lot-row-main.lot-row-toggle:focus-visible{outline:3px solid #1d655955;outline-offset:-3px}
+.lot-row-main .lot-name{pointer-events:none}
+#editorMessage.saved-notice{
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  margin:12px 0 0;
+  padding:10px 14px;
+  border:1px solid #ead28a;
+  border-radius:9px;
+  background:#fff4cf;
+  color:#795600;
+  font-size:13px;
+  font-weight:800;
+}
+
+/* Registro de operarios: toda la tarjeta del lote abre y cierra el detalle. */
+.operarios-lot-row{display:flex;align-items:center;justify-content:space-between;gap:15px;width:100%;padding:18px 20px;background:#fff;border:1px solid var(--line);border-radius:13px;text-align:left;cursor:pointer;color:var(--ink);transition:border-color .15s,box-shadow .15s}
+.operarios-lot-row:hover,.operarios-lot-row:focus-visible{border-color:var(--green2);box-shadow:0 5px 18px #102f2610;outline:none}
+.operarios-lot-row-open{border-color:var(--green2);background:#fbfdfc}
+.operarios-lot-hint{font-size:12px;font-weight:800;color:var(--green);white-space:nowrap}
+
+
+/* Firma digital */
+.signature-container{max-width:1000px;margin:48px auto;padding:0 22px 56px}
+.signature-heading{margin-bottom:24px}
+.signature-heading h1{margin-bottom:8px}
+.signature-card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:0 5px 20px #163b3210}
+.signature-card-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:16px}
+.signature-card-heading strong{display:block;font-size:17px}
+.signature-card-heading small{display:block;margin-top:5px;color:var(--muted);font-size:12px}
+.signature-pen-icon{width:42px;height:42px;border-radius:12px;background:#eaf2ed;color:var(--green2);display:grid;place-items:center;font-size:23px}
+.signature-canvas-wrap{position:relative;height:340px;border:1.5px dashed #b8c9c0;border-radius:12px;background:#fff;overflow:hidden}
+#signatureCanvas{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.signature-placeholder{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;color:#aab6b0;font-size:20px;pointer-events:none;user-select:none}
+.signature-canvas-wrap.has-ink .signature-placeholder{display:none}
+.signature-actions{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-top:18px}
+.signature-status{margin:0;color:var(--muted);font-size:12px;line-height:1.5}
+.signature-buttons{display:flex;gap:10px;flex:none}
+.signature-buttons .button:disabled{opacity:.45;cursor:not-allowed}
+.signature-footnote{margin:14px 2px 0;color:var(--muted);font-size:12px}
+@media(max-width:650px){.signature-container{margin:30px auto;padding:0 15px 40px}.signature-card{padding:16px}.signature-canvas-wrap{height:260px}.signature-actions{align-items:stretch;flex-direction:column}.signature-buttons{width:100%}.signature-buttons .button{flex:1}}
+
+
+.signature-home-button{width:100%;min-height:150px;border:1px solid var(--line);border-radius:14px;background:#fff;padding:17px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;text-align:left;color:var(--ink);font:inherit;cursor:pointer;transition:transform .2s,box-shadow .2s,border-color .2s}
+.signature-home-button:hover{transform:translateY(-2px);box-shadow:0 8px 22px #163b3217;border-color:#c8d9d0}
+.signature-home-icon{font-size:27px;line-height:1;color:var(--green2)}
+.signature-home-button strong{display:block;font-size:17px}
+.signature-home-button small{display:block;margin-top:4px;color:var(--muted);font-size:11px;line-height:1.4}
+.signature-home-button .module-status{margin-top:auto}
+@media(max-width:720px){.backup-panel{grid-template-columns:1fr}.signature-home-button{min-height:120px}}
+

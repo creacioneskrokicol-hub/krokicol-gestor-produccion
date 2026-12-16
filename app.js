@@ -2434,17 +2434,14 @@ function setInventoryStatus(message, state="info") {
 }
 function renderInventoryTable() {
   const body = $("inventoryTableBody");
-  const adjustmentBody = $("inventoryAdjustmentBody");
   let number = 0, total = 0;
   const mainParts = [];
-  const adjustmentParts = [];
   INVENTORY_REFERENCE_GROUPS.forEach(group => {
     const rows = inventoryItems
       .filter(item => inventoryReferenceGroup(item) === group && item.active !== false)
       .sort((a, b) => inventoryReferenceCompare(a, b));
     if (!rows.length) return;
     const mainRows = [];
-    const adjustmentRows = [];
     rows.forEach(item => {
       // Las referencias base (I18 A, I18 BL, etc.) son encabezados técnicos.
       if (INVENTORY_PRODUCT_HEADERS.has(item.reference.trim().toLocaleUpperCase("es"))) return;
@@ -2455,9 +2452,7 @@ function renderInventoryTable() {
         <td>${number}</td>
         <td>${inventoryEscape(item.reference)}</td>
         <td class="inventory-quantity-cell"><strong class="inventory-quantity">${quantity.toLocaleString("es-CO")}</strong></td>
-      </tr>`);
-      adjustmentRows.push(`<tr class="inventory-adjustment-data-row ${number % 2 === 0 ? "inventory-stripe" : ""}">
-        <td>
+        <td class="inventory-adjustment-cell">
           <div class="inventory-inline-adjustment" aria-label="Modificar cantidad de ${inventoryEscape(item.reference)}">
             <select class="inventory-inline-sign" aria-label="Seleccionar sumar o restar" ${inventoryBusy ? "disabled" : ""}>
               <option value="1">+</option><option value="-1">−</option>
@@ -2469,15 +2464,14 @@ function renderInventoryTable() {
       </tr>`);
     });
     if (!mainRows.length) return;
-    mainParts.push(`<tr class="inventory-group-row"><th colspan="3">${inventoryEscape(group)}</th></tr>${mainRows.join("")}`);
-    adjustmentParts.push(`<tr class="inventory-adjustment-group-row"><th aria-label="${inventoryEscape(group)}"></th></tr>${adjustmentRows.join("")}`);
+    mainParts.push(`<tr class="inventory-group-row"><th colspan="4">${inventoryEscape(group)}</th></tr>${mainRows.join("")}`);
   });
   body.innerHTML = mainParts.join("") || '<tr><td colspan="3" class="inventory-empty">No hay referencias registradas.</td></tr>';
-  adjustmentBody.innerHTML = adjustmentParts.join("") || '<tr><td class="inventory-empty">—</td></tr>';
   $("inventoryGrandTotal").textContent = total.toLocaleString("es-CO");
   renderInventoryReferenceManager();
 }
-async function downloadInventoryExcel() {
+
+function downloadInventoryExcel() {
   const button = $("downloadInventoryExcelButton");
   if (!inventoryReady || inventoryBusy) {
     alert("Espera a que el inventario termine de sincronizarse antes de descargarlo.");
@@ -2601,7 +2595,7 @@ function startInventory() {
   if (inventoryUnsubscribe) inventoryUnsubscribe();
   inventoryReady = false;
   setInventoryStatus("Conectando inventario compartido…");
-  $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">Conectando con Firebase…</td></tr>';
+  $("inventoryTableBody").innerHTML = '<tr><td colspan="4" class="inventory-empty">Conectando con Firebase…</td></tr>';
   // La cuenta de inventario nunca inicializa ni crea referencias; solo consulta las existentes.
   const prepareInventory = isInventoryOnlyUser() ? Promise.resolve() : seedInventoryIfEmpty();
   prepareInventory.then(async () => {
@@ -2614,13 +2608,13 @@ function startInventory() {
     }, error => {
       console.error(error);
       setInventoryStatus("No se pudo sincronizar. Revisa permisos de Firebase.", "error");
-      $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">No se pudo cargar el inventario. Verifica la conexión y los permisos de Firestore.</td></tr>';
+      $("inventoryTableBody").innerHTML = '<tr><td colspan="4" class="inventory-empty">No se pudo cargar el inventario. Verifica la conexión y los permisos de Firestore.</td></tr>';
     });
     onSnapshot(doc(db, INVENTORY_META_COLLECTION, INVENTORY_META_ID), snap => renderInventoryMeta(snap.exists()?snap.data():{}), error=>console.error(error));
   }).catch(error => {
     console.error(error);
     setInventoryStatus("Error al inicializar. Revisa permisos de Firebase.", "error");
-    $("inventoryTableBody").innerHTML = '<tr><td colspan="3" class="inventory-empty">Firebase no permitió inicializar el inventario. Es posible que deban ajustarse las reglas de Firestore.</td></tr>';
+    $("inventoryTableBody").innerHTML = '<tr><td colspan="4" class="inventory-empty">Firebase no permitió inicializar el inventario. Es posible que deban ajustarse las reglas de Firestore.</td></tr>';
   });
 }
 async function removeInventoryReference(id) {
@@ -2702,7 +2696,7 @@ async function commitInlineInventoryAdjustment(itemId, sign, amount, input) {
 }
 
 // El botón Actualizar guarda el ajuste directamente, sin ventana de confirmación.
-$("inventoryAdjustmentBody").addEventListener("click", event => {
+$("inventoryTableBody").addEventListener("click", event => {
   const button = event.target.closest(".inventory-inline-update");
   if (!button) return;
   const row = button.closest("tr");
@@ -2713,7 +2707,7 @@ $("inventoryAdjustmentBody").addEventListener("click", event => {
 });
 
 // Enter también activa Actualizar como atajo, sin confirmación adicional.
-$("inventoryAdjustmentBody").addEventListener("keydown", event => {
+$("inventoryTableBody").addEventListener("keydown", event => {
   const input = event.target.closest(".inventory-inline-amount");
   if (!input || event.key !== "Enter") return;
   event.preventDefault();

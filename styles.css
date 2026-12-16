@@ -865,3 +865,45 @@ input[type="text"], input[type="search"], input[type="tel"], textarea, select {
 tbody td, .tpu-operator-name, .tpu-operator-meta {
   text-transform: uppercase;
 }
+
+/* v103: las filas del panel de ajustes se sincronizan con las referencias */
+.inventory-table-layout{align-items:start}
+.inventory-main-table,.inventory-adjustment-table{border-collapse:collapse}
+.inventory-main-table tbody tr,.inventory-adjustment-table tbody tr{box-sizing:border-box}
+.inventory-adjustment-table tbody td{vertical-align:middle}
+
+/* v104: Inventario Cajas usa una sola tabla para garantizar alineación real */
+.inventory-table-layout{display:block!important;min-width:0!important}
+.inventory-main-table{width:100%!important;min-width:1050px;table-layout:fixed}
+.inventory-main-table thead th:nth-child(1){width:13%}
+.inventory-main-table thead th:nth-child(2){width:32%}
+.inventory-main-table thead th:nth-child(3){width:30%}
+.inventory-main-table thead th:nth-child(4){width:25%;background:#eaf2ee;color:#123b36}
+.inventory-main-table tbody td.inventory-adjustment-cell{padding:8px 10px;vertical-align:middle}
+.inventory-inline-adjustment{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;min-width:0}
+.inventory-inline-sign{flex:0 0 48px}
+.inventory-inline-amount{flex:1 1 90px;width:90px;min-width:0}
+.inventory-inline-update{flex:0 0 auto;white-space:nowrap}
+.inventory-main-table .inventory-group-row th{background:#d8e8f2!important}
+@media(max-width:760px){.inventory-main-table{min-width:1050px}.inventory-inline-adjustment{gap:5px}}
+
+
+/* v105: bandas alternas para identificar con claridad cada referencia */
+.inventory-main-table tbody tr.inventory-data-row:not(.inventory-stripe) > td {
+  background-color: #ffffff !important;
+}
+.inventory-main-table tbody tr.inventory-data-row.inventory-stripe > td {
+  background-color: #fff4cc !important;
+}
+.inventory-main-table tbody tr.inventory-data-row > td {
+  transition: background-color .15s ease;
+}
+
+
+/* v106: el total general queda blanco, sin seguir el patrón de filas alternas */
+.inventory-main-table tfoot,
+.inventory-main-table tfoot tr,
+.inventory-main-table tfoot th,
+.inventory-main-table tfoot td {
+  background: #ffffff !important;
+}

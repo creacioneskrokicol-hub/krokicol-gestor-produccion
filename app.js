@@ -4,6 +4,36 @@ import { getFirestore, collection, doc, getDocs, onSnapshot, setDoc, deleteDoc, 
 
 const $ = id => document.getElementById(id);
 
+// Convierte a mayúsculas todo texto que ingrese un usuario en la aplicación.
+// No altera credenciales, correos, contraseñas, números ni campos de fecha/hora.
+function normalizeUserTextField(field) {
+  if (!field || !(field instanceof HTMLElement)) return;
+  const tag = field.tagName;
+  if (tag === "TEXTAREA" || (tag === "INPUT" && ["text", "search", "tel"].includes((field.type || "text").toLowerCase()))) {
+    const start = typeof field.selectionStart === "number" ? field.selectionStart : null;
+    const end = typeof field.selectionEnd === "number" ? field.selectionEnd : null;
+    const upper = field.value.toLocaleUpperCase("es-CO");
+    if (field.value !== upper) {
+      field.value = upper;
+      if (start !== null && end !== null) {
+        try { field.setSelectionRange(start, end); } catch (_) {}
+      }
+    }
+  } else if (field.isContentEditable) {
+    const upper = field.textContent.toLocaleUpperCase("es-CO");
+    if (field.textContent !== upper) field.textContent = upper;
+  }
+}
+document.addEventListener("input", event => normalizeUserTextField(event.target), true);
+document.addEventListener("change", event => normalizeUserTextField(event.target), true);
+document.addEventListener("paste", event => {
+  const field = event.target;
+  if (field instanceof HTMLElement && (field.tagName === "TEXTAREA" || (field.tagName === "INPUT" && ["text", "search", "tel"].includes((field.type || "text").toLowerCase())))) {
+    setTimeout(() => normalizeUserTextField(field), 0);
+  }
+}, true);
+
+
 // Firebase Authentication y Firestore para inventario y sincronización de producción.
 const firebaseConfig = {
   apiKey: "AIzaSyCPFKeVPFpsFSdvnK6fjjhWfo8H949lon0",
@@ -2271,13 +2301,20 @@ function renderTpuEntries(){
     return {name:group.name,rows,sizeTotals,grand,referenceCount:rows.length};
   }).sort((a,b)=>a.name.localeCompare(b.name,"es",{sensitivity:"base"}));
   const operatorPanels=summaries.map((summary,index)=>{
-    const sizeTotalCells=sizes.map(size=>{const q=summary.sizeTotals[size];return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td>${tpuDisplayNumber(q.bad)}</td>`;}).join("");
+    // Cada operario ve únicamente las tallas en las que tiene cantidades registradas.
+    const operatorSizes=sizes.filter(size=>summary.rows.some(row=>{
+      const q=row.bySize[size];
+      return q && ((Number(q.injected)||0)!==0 || (Number(q.good)||0)!==0 || (Number(q.bad)||0)!==0);
+    }));
+    const operatorSizeHeaders=operatorSizes.map(size=>`<th class="tpu-size-group tpu-summary-size-group" colspan="3">${escapeHtml(size)}</th>`).join("");
+    const operatorSubHeaders=operatorSizes.map(()=>'<th class="tpu-subhead">INY</th><th class="tpu-subhead">BUENO</th><th class="tpu-subhead tpu-size-end">MALO</th>').join("");
+    const sizeTotalCells=operatorSizes.map(size=>{const q=summary.sizeTotals[size];return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("");
     const refRows=summary.rows.map(row=>{
       const rowTotal={injected:0,good:0,bad:0};
-      const cells=sizes.map(size=>{const q=row.bySize[size]||{injected:0,good:0,bad:0};rowTotal.injected+=q.injected;rowTotal.good+=q.good;rowTotal.bad+=q.bad;return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td>${tpuDisplayNumber(q.bad)}</td>`;}).join("");
+      const cells=operatorSizes.map(size=>{const q=row.bySize[size]||{injected:0,good:0,bad:0};rowTotal.injected+=q.injected;rowTotal.good+=q.good;rowTotal.bad+=q.bad;return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("");
       return `<tr><td class="tpu-summary-ref">${escapeHtml(row.reference)}</td><td>${escapeHtml(row.color)}</td>${cells}<td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.injected)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.good)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.bad)}</td></tr>`;
     }).join("");
-    return `<details class="tpu-operator-card" ${index===0?'open':''}><summary><span class="tpu-operator-name">${escapeHtml(summary.name)}</span><span class="tpu-operator-meta">${summary.referenceCount} referencia(s)</span><span class="tpu-operator-kpis"><span>INY <b>${summary.grand.injected}</b></span><span>BUENAS <b>${summary.grand.good}</b></span><span>MALAS <b>${summary.grand.bad}</b></span></span></summary><div class="tpu-operator-content"><div class="tpu-table-scroll tpu-summary-scroll"><table class="tpu-summary-table"><thead><tr><th rowspan="2">Referencia</th><th rowspan="2">Color</th>${sizeHeaders}<th class="tpu-summary-total-head" colspan="3">TOTAL POR REFERENCIA</th></tr><tr>${subHeaders}<th>INY</th><th>BUENO</th><th>MALO</th></tr></thead><tbody>${refRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLA</th>${sizeTotalCells}<th colspan="3" class="tpu-summary-grand-label"></th></tr></tfoot></table></div></div></details>`;
+    return `<details class="tpu-operator-card" ${index===0?'open':''}><summary><span class="tpu-operator-name">${escapeHtml(summary.name)}</span><span class="tpu-operator-meta">${summary.referenceCount} referencia(s)</span><span class="tpu-operator-kpis"><span>INY <b>${summary.grand.injected}</b></span><span>BUENAS <b>${summary.grand.good}</b></span><span>MALAS <b>${summary.grand.bad}</b></span></span></summary><div class="tpu-operator-content"><div class="tpu-table-scroll tpu-summary-scroll"><table class="tpu-summary-table"><thead><tr><th rowspan="2">Referencia</th><th rowspan="2">Color</th>${operatorSizeHeaders}<th class="tpu-summary-total-head" colspan="3">TOTAL POR REFERENCIA</th></tr><tr>${operatorSubHeaders}<th>INY</th><th>BUENO</th><th>MALO</th></tr></thead><tbody>${refRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLA</th>${sizeTotalCells}<th colspan="3" class="tpu-summary-grand-label"></th></tr></tfoot></table></div></div></details>`;
   }).join("");
   host.innerHTML=`${mainTable}<section class="tpu-operator-summaries"><div class="tpu-summary-heading"><h3>Rendimiento por operario</h3><p class="muted">Resumen automático de referencias, colores, tallas y cantidades acumuladas.</p></div>${operatorPanels}</section>`;
   host.querySelectorAll("[data-delete-tpu]").forEach(button=>button.addEventListener("click",()=>{if(!confirm("¿Eliminar este registro TPU?"))return;const data=getTpuData();delete data[button.dataset.deleteTpu];data._deletedIds=Array.isArray(data._deletedIds)?data._deletedIds:[];if(!data._deletedIds.includes(button.dataset.deleteTpu))data._deletedIds.push(button.dataset.deleteTpu);saveTpuData(data);renderTpuEntries();}));

@@ -846,3 +846,22 @@ body.modal-open{overflow:hidden}
 
 /* v100: lista única de operarios TPU */
 .tpu-add-operator{display:grid;gap:7px;margin:8px 0 16px;max-width:680px}.tpu-add-operator>label{font-size:12px;font-weight:800;color:#53635b}.tpu-add-operator>div{display:flex;gap:10px;align-items:center}.tpu-add-operator input{height:42px;flex:1;min-width:0;border:1px solid #d7e1dc;border-radius:8px;padding:0 12px;font:inherit;background:#fff;color:var(--ink)}.tpu-operator-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.tpu-operator-list-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid #dce6e0;border-radius:9px;background:#fff;color:var(--ink);font-size:13px}.tpu-operator-list-item b{color:#175244;margin-right:5px}@media(max-width:760px){.tpu-add-operator>div{align-items:stretch;flex-direction:column}.tpu-operator-list{grid-template-columns:1fr}}
+
+/* v101 - Divisiones completas entre las tallas del rendimiento individual TPU */
+.tpu-summary-table thead tr:first-child th.tpu-summary-size-group{
+  border-left:2px solid #9aafc0!important;
+  border-right:2px solid #9aafc0!important;
+}
+.tpu-summary-table thead tr:nth-child(2) th.tpu-size-end,
+.tpu-summary-table tbody td.tpu-size-end,
+.tpu-summary-table tfoot td.tpu-size-end{
+  border-right:2px solid #9aafc0!important;
+}
+
+/* v102 - Presentación en mayúsculas de los datos ingresados por usuarios */
+input[type="text"], input[type="search"], input[type="tel"], textarea, select {
+  text-transform: uppercase;
+}
+tbody td, .tpu-operator-name, .tpu-operator-meta {
+  text-transform: uppercase;
+}

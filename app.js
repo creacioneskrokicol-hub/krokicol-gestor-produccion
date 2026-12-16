@@ -94,9 +94,9 @@ function applyInventoryReadOnlyUI() {
   if (!isInventoryOnlyUser()) return;
   const hide = selector => document.querySelectorAll(selector).forEach(el => { el.hidden = true; });
   // Inventarios puede navegar y consultar, pero no ejecutar acciones de producción.
-  hide("#newProgramButton, #saveProgramButton, #finishProgramButton, #openFormatPicker, #addColorRow, #importProductionBackup, #exportProductionBackup, #addFormatInput, .upload-button, .remove-format, #openReferencesButton, #openMaterialReferencesButton, #clearOperariosEntries, #addOperarioEntry, #clearOperarioForm, #downloadOperariosExcel, #downloadFromPreview, [data-delete-lot], [data-delete-operario], [data-remove-color], [data-remove-inventory], .backup-panel");
+  hide("#newProgramButton, #saveProgramButton, #finishProgramButton, #openFormatPicker, #addColorRow, #importProductionBackup, #exportProductionBackup, #addFormatInput, .upload-button, .remove-format, #openReferencesButton, #openMaterialReferencesButton, #clearOperariosEntries, #addOperarioEntry, #clearOperarioForm, #downloadOperariosExcel, #addTpuEntry, #clearTpuForm, #manageTpuOperators, #saveTpuOperators, #downloadFromPreview, [data-delete-tpu], [data-delete-lot], [data-delete-operario], [data-remove-color], [data-remove-inventory], .backup-panel");
 
-  const readOnlyRoots = ["#programacionView", "#operariosView", "#areasView", "#sectionView", "#formatsView", "#blankFormatsView"];
+  const readOnlyRoots = ["#programacionView", "#operariosView", "#operariosTpuView", "#areasView", "#sectionView", "#formatsView", "#blankFormatsView"];
   readOnlyRoots.forEach(rootSelector => {
     const root = document.querySelector(rootSelector);
     if (!root) return;
@@ -179,8 +179,8 @@ const sections = {
     description: "Seguimiento de la información de cada área y etapa del proceso."
   },
   operarios: {
-    title: "Registro de Operarios",
-    description: "Administración del registro y la información de los operarios."
+    title: "Registro de Operarios Planta",
+    description: "Administración del registro y la información de los operarios de Planta."
   },
   inventario: {
     title: "Inventario",
@@ -246,6 +246,7 @@ function showHome() {
     history.replaceState({ krokiApp: true, krokiView: "home" }, "", location.href);
   }
   $("operariosView").hidden = true;
+  $("operariosTpuView").hidden = true;
   $("areasView").hidden = true;
   $("lotsView").hidden = true;
   $("homeScreen").hidden = false;
@@ -256,7 +257,7 @@ function showHome() {
   $("materialInventoryView").hidden = true;
   $("blankFormatsView").hidden = true;
 }
-function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","areasView","lotsView","signatureView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
+function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","operariosTpuView","areasView","lotsView","signatureView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
 function openSection(key, addHistory = true) {
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
@@ -265,6 +266,7 @@ function openSection(key, addHistory = true) {
   if (key === "firma-digital") { hideMainViews(); $("signatureView").hidden = false; openSignatureView(); return; }
   if (key === "lotes") { hideMainViews(); $("lotsView").hidden = false; renderLotsDashboard(false); return; }
   if (key === "operarios") { hideMainViews(); $("operariosView").hidden = false; renderOperariosLots(); return; }
+  if (key === "operarios-tpu") { hideMainViews(); $("operariosTpuView").hidden = false; renderTpuEntries(); return; }
   if (key === "areas") { hideMainViews(); $("areasView").hidden = false; renderProductionAreaLots(); return; }
   if (key === "formatos") { hideMainViews(); $("formatsView").hidden = false; renderFormats(); return; }
   if (key === "formatos-blanco") { hideMainViews(); $("blankFormatsView").hidden = false; resetMaterialPlantFormat(); return; }
@@ -429,7 +431,8 @@ const PRODUCTION_KEYS = [
   "kroki_produccion_pegue_v1",
   "kroki_produccion_linea_v1",
   "kroki_registros_operarios_v1",
-  "kroki_registros_operarios_drafts_v1"
+  "kroki_registros_operarios_drafts_v1",
+  "kroki_registros_operarios_tpu_v1"
 ];
 const PRODUCTION_COLLECTION = "produccion_compartida";
 const nativeSetItem = Storage.prototype.setItem;
@@ -525,6 +528,14 @@ function mergeProductionPayloads(key, cloudRaw, localRaw) {
   if (!cloudRaw) return localRaw;
   try {
     const cloud = JSON.parse(cloudRaw), local = JSON.parse(localRaw);
+    // TPU usa IDs de registro y marcas de eliminación para sincronizar altas y bajas entre equipos.
+    if (key === "kroki_registros_operarios_tpu_v1" && cloud && local && typeof cloud === "object" && typeof local === "object" && !Array.isArray(cloud) && !Array.isArray(local)) {
+      const deleted = new Set([...(Array.isArray(cloud._deletedIds) ? cloud._deletedIds : []), ...(Array.isArray(local._deletedIds) ? local._deletedIds : [])]);
+      const merged = {...cloud, ...local};
+      deleted.forEach(id => { delete merged[id]; });
+      merged._deletedIds = [...deleted];
+      return JSON.stringify(merged);
+    }
     // Programaciones: combina por ID de lote para que cambios en lotes distintos
     // no se borren entre sí cuando dos dispositivos guardan casi al mismo tiempo.
     if (key === "kroki_programaciones_v1" && Array.isArray(cloud) && Array.isArray(local)) {
@@ -583,6 +594,7 @@ function startProductionSync(user) {
     ) {
       renderOperariosLots();
     }
+    if (changedIds.has("kroki_registros_operarios_tpu_v1") && $("operariosTpuView") && !$("operariosTpuView").hidden) renderTpuEntries();
   }, error => {
     productionSyncReady = false;
     console.error("No se pudo escuchar la colección de producción:", error);
@@ -663,6 +675,7 @@ onAuthStateChanged(auth, user => {
   $("inventoryView").hidden = true;
   $("blankFormatsView").hidden = true;
   $("operariosView").hidden = true;
+  $("operariosTpuView").hidden = true;
   $("areasView").hidden = true;
 });
 
@@ -2201,6 +2214,99 @@ async function downloadOperariosExcel(p){
   writeProductionExcel(wb,formatDownloadName(p.reference,p.lot,"Registro de Operarios"),{cellStyles:true});
 }
 $("operariosBack").addEventListener("click",showHome);
+
+// REGISTRO DE OPERARIOS TPU: módulo informativo independiente del registro por lote de Planta.
+const TPU_OPERARIOS_KEY = "kroki_registros_operarios_tpu_v1";
+function getTpuData(){try{const value=JSON.parse(localStorage.getItem(TPU_OPERARIOS_KEY)||"{}");return value&&typeof value==="object"&&!Array.isArray(value)?value:{};}catch{return {};}}
+function saveTpuData(data){localStorage.setItem(TPU_OPERARIOS_KEY,JSON.stringify(data));}
+function tpuDisplayNumber(value){const number=Number(value)||0;return number===0?"-":number;}
+function getTpuOperators(){const data=getTpuData();return data._operators&&typeof data._operators==="object"?data._operators:{"MAÑANA":[],"TARDE":[],"NOCHE":[]};}
+function renderTpuOperatorOptions(){const shift=$("tpuShift").value,select=$("tpuOperator");if(!shift){select.innerHTML='<option value="">Primero selecciona el turno</option>';select.disabled=true;return;}const names=(getTpuOperators()[shift]||[]).filter(Boolean);select.disabled=false;select.innerHTML='<option value="">Seleccionar operario</option>'+names.map(name=>`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");if(!names.length){select.innerHTML='<option value="">Registra primero los operarios de este turno</option>';select.disabled=true;}}
+function openTpuOperatorsManager(){const manager=$("tpuOperatorsManager"),operators=getTpuOperators(),entries=Object.values(getTpuData()).filter(item=>item&&item.id&&Array.isArray(item.sizes));manager.querySelectorAll("[data-tpu-operator-slot]").forEach(field=>field.value="");["MAÑANA","TARDE","NOCHE"].forEach(shift=>{let names=[...(operators[shift]||[])];entries.filter(entry=>String(entry.shift||"").toLocaleUpperCase("es")===shift).forEach(entry=>{if(entry.operator&&!names.some(name=>name.toLocaleLowerCase("es")===entry.operator.toLocaleLowerCase("es")))names.push(entry.operator);});names.slice(0,3).forEach((name,index)=>{const field=manager.querySelector(`[data-tpu-operator-slot="${shift}"][data-slot="${index}"]`);if(field)field.value=name;});});manager.hidden=false;}
+function saveTpuOperators(){const manager=$("tpuOperatorsManager"),operators={"MAÑANA":[],"TARDE":[],"NOCHE":[]},seen=new Set();for(const shift of Object.keys(operators)){for(const field of manager.querySelectorAll(`[data-tpu-operator-slot="${shift}"]`)){const name=field.value.trim();if(!name)continue;const key=name.toLocaleLowerCase("es");if(seen.has(key)){alert(`El operario ${name} está repetido. Cada operario debe estar asignado a un solo turno.`);field.focus();return;}seen.add(key);operators[shift].push(name);}}const data=getTpuData();data._operators=operators;saveTpuData(data);manager.hidden=true;renderTpuOperatorOptions();alert("Operarios guardados correctamente.");}
+function clearTpuForm(){["tpuReference","tpuColor","tpuOperator","tpuShift"].forEach(id=>$(id).value="");renderTpuOperatorOptions();$("tpuDate").value=new Date().toISOString().slice(0,10);$("tpuSizeRows").querySelectorAll("tr").forEach((row,i)=>{row.querySelector('[data-tpu-field="size"]').value="";row.querySelector('[data-tpu-field="injected"]').value="0";row.querySelector('[data-tpu-field="bad"]').value="0";row.querySelector(`[data-tpu-good="${i}"]`).textContent="-";});$("tpuReference").focus();}
+function renderTpuEntries(){
+  const host=$("tpuAccumulated");if(!host)return;
+  const shiftOrder={"MAÑANA":0,"MANANA":0,"TARDE":1,"NOCHE":2};
+  const entries=Object.values(getTpuData()).filter(item=>item&&item.id&&Array.isArray(item.sizes)).sort((a,b)=>{
+    const dateCompare=String(a.date||"").localeCompare(String(b.date||""));
+    if(dateCompare!==0)return dateCompare;
+    const shiftA=shiftOrder[String(a.shift||"").trim().toLocaleUpperCase("es")]??99;
+    const shiftB=shiftOrder[String(b.shift||"").trim().toLocaleUpperCase("es")]??99;
+    if(shiftA!==shiftB)return shiftA-shiftB;
+    return String(a.createdAt||"").localeCompare(String(b.createdAt||""));
+  });
+  if(!entries.length){host.innerHTML='<p class="muted">Todavía no hay registros TPU.</p>';return;}
+  const sizes=[];entries.forEach(entry=>(entry.sizes||[]).forEach(item=>{const size=String(item.size||"").trim();if(size&&!sizes.includes(size))sizes.push(size);}));
+  sizes.sort((a,b)=>a.localeCompare(b,"es",{numeric:true,sensitivity:"base"}));
+  const sizeHeaders=sizes.map(size=>`<th class="tpu-size-group" colspan="3">${escapeHtml(size)}</th>`).join("");
+  const subHeaders=sizes.map(()=>'<th class="tpu-subhead">INY</th><th class="tpu-subhead">BUENO</th><th class="tpu-subhead">MALO</th>').join("");
+  const mainTable=`<div class="tpu-table-scroll"><table class="operarios-output-table tpu-output-table"><thead><tr><th class="tpu-meta-group" colspan="6">DATOS DEL REGISTRO</th>${sizeHeaders}<th class="tpu-action-head" rowspan="2">Acción</th></tr><tr><th>N.º</th><th>Fecha</th><th>Turno</th><th>Operario</th><th>Referencia</th><th>Color</th>${subHeaders}</tr></thead><tbody>${entries.map((entry,index)=>{const bySize={};(entry.sizes||[]).forEach(item=>{bySize[item.size]={injected:item.injected,good:item.good,bad:item.bad};});return `<tr><td>${index+1}</td><td>${escapeHtml(entry.date||"")}</td><td>${escapeHtml(entry.shift||"")}</td><td>${escapeHtml(entry.operator||"")}</td><td>${escapeHtml(entry.reference||"")}</td><td>${escapeHtml(entry.color||"")}</td>${sizes.map(size=>{const q=bySize[size]||{};return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("")}<td><button type="button" class="text-danger" data-delete-tpu="${escapeHtml(entry.id)}">Eliminar</button></td></tr>`;}).join("")}</tbody></table></div>`;
+
+  // Resumen por operario: se calcula directamente desde los registros TPU existentes.
+  const operatorGroups=new Map();
+  entries.forEach(entry=>{
+    const operator=String(entry.operator||"Sin nombre").trim()||"Sin nombre";
+    const key=operator.toLocaleLowerCase("es");
+    if(!operatorGroups.has(key))operatorGroups.set(key,{name:operator,entries:[]});
+    operatorGroups.get(key).entries.push(entry);
+  });
+  const summaries=[...operatorGroups.values()].map(group=>{
+    const refs=new Map();
+    group.entries.forEach(entry=>{
+      const ref=String(entry.reference||"").trim(),color=String(entry.color||"").trim(),key=`${ref.toLocaleLowerCase("es")}||${color.toLocaleLowerCase("es")}`;
+      if(!refs.has(key))refs.set(key,{reference:ref,color,bySize:{}});
+      const row=refs.get(key);
+      (entry.sizes||[]).forEach(item=>{
+        const size=String(item.size||"").trim();if(!size)return;
+        if(!row.bySize[size])row.bySize[size]={injected:0,good:0,bad:0};
+        row.bySize[size].injected+=Number(item.injected)||0;row.bySize[size].good+=Number(item.good)||0;row.bySize[size].bad+=Number(item.bad)||0;
+      });
+    });
+    const rows=[...refs.values()].sort((a,b)=>a.reference.localeCompare(b.reference,"es",{numeric:true})||a.color.localeCompare(b.color,"es"));
+    const sizeTotals={};sizes.forEach(size=>sizeTotals[size]={injected:0,good:0,bad:0});
+    rows.forEach(row=>sizes.forEach(size=>{const q=row.bySize[size]||{};sizeTotals[size].injected+=q.injected||0;sizeTotals[size].good+=q.good||0;sizeTotals[size].bad+=q.bad||0;}));
+    const grand={injected:0,good:0,bad:0};sizes.forEach(size=>{grand.injected+=sizeTotals[size].injected;grand.good+=sizeTotals[size].good;grand.bad+=sizeTotals[size].bad;});
+    return {name:group.name,rows,sizeTotals,grand,referenceCount:rows.length};
+  }).sort((a,b)=>a.name.localeCompare(b.name,"es",{sensitivity:"base"}));
+  const operatorPanels=summaries.map((summary,index)=>{
+    const sizeTotalCells=sizes.map(size=>{const q=summary.sizeTotals[size];return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td>${tpuDisplayNumber(q.bad)}</td>`;}).join("");
+    const refRows=summary.rows.map(row=>{
+      const rowTotal={injected:0,good:0,bad:0};
+      const cells=sizes.map(size=>{const q=row.bySize[size]||{injected:0,good:0,bad:0};rowTotal.injected+=q.injected;rowTotal.good+=q.good;rowTotal.bad+=q.bad;return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td>${tpuDisplayNumber(q.bad)}</td>`;}).join("");
+      return `<tr><td class="tpu-summary-ref">${escapeHtml(row.reference)}</td><td>${escapeHtml(row.color)}</td>${cells}<td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.injected)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.good)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.bad)}</td></tr>`;
+    }).join("");
+    return `<details class="tpu-operator-card" ${index===0?'open':''}><summary><span class="tpu-operator-name">${escapeHtml(summary.name)}</span><span class="tpu-operator-meta">${summary.referenceCount} referencia(s)</span><span class="tpu-operator-kpis"><span>INY <b>${summary.grand.injected}</b></span><span>BUENAS <b>${summary.grand.good}</b></span><span>MALAS <b>${summary.grand.bad}</b></span></span></summary><div class="tpu-operator-content"><div class="tpu-table-scroll tpu-summary-scroll"><table class="tpu-summary-table"><thead><tr><th rowspan="2">Referencia</th><th rowspan="2">Color</th>${sizeHeaders}<th class="tpu-summary-total-head" colspan="3">TOTAL POR REFERENCIA</th></tr><tr>${subHeaders}<th>INY</th><th>BUENO</th><th>MALO</th></tr></thead><tbody>${refRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLA</th>${sizeTotalCells}<th colspan="3" class="tpu-summary-grand-label"></th></tr></tfoot></table></div></div></details>`;
+  }).join("");
+  host.innerHTML=`${mainTable}<section class="tpu-operator-summaries"><div class="tpu-summary-heading"><h3>Rendimiento por operario</h3><p class="muted">Resumen automático de referencias, colores, tallas y cantidades acumuladas.</p></div>${operatorPanels}</section>`;
+  host.querySelectorAll("[data-delete-tpu]").forEach(button=>button.addEventListener("click",()=>{if(!confirm("¿Eliminar este registro TPU?"))return;const data=getTpuData();delete data[button.dataset.deleteTpu];data._deletedIds=Array.isArray(data._deletedIds)?data._deletedIds:[];if(!data._deletedIds.includes(button.dataset.deleteTpu))data._deletedIds.push(button.dataset.deleteTpu);saveTpuData(data);renderTpuEntries();}));
+}
+function addTpuEntry(){
+  const date=$("tpuDate").value,shift=$("tpuShift").value,reference=$("tpuReference").value.trim(),color=$("tpuColor").value.trim(),operator=$("tpuOperator").value.trim();
+  if(!date||!shift||!reference||!color||!operator){alert("Completa la fecha, turno, referencia, color y nombre del operario.");return;}
+  const sizes=[],seen=new Set();
+  for(const [index,row] of [...$("tpuSizeRows").querySelectorAll("tr")].entries()){
+    const size=row.querySelector('[data-tpu-field="size"]').value.trim();
+    const injected=Number(row.querySelector('[data-tpu-field="injected"]').value)||0;
+    const bad=Number(row.querySelector('[data-tpu-field="bad"]').value)||0;
+    if(!size){if(injected||bad){alert(`Completa la talla de la fila ${index+1}.`);return;}continue;}
+    if(seen.has(size.toLocaleUpperCase("es"))){alert(`La talla ${size} está repetida. Usa una sola fila por talla.`);return;}
+    if(!Number.isInteger(injected)||!Number.isInteger(bad)||injected<0||bad<0||bad>injected){alert(`Revisa la fila ${index+1}: las malas no pueden superar las inyectadas.`);return;}
+    seen.add(size.toLocaleUpperCase("es"));sizes.push({size,injected,bad,good:injected-bad});
+  }
+  if(!sizes.length){alert("Ingresa al menos una talla.");return;}
+  const id=makeId(),data=getTpuData();data[id]={id,date,shift,reference,color,operator,sizes,createdAt:new Date().toISOString()};saveTpuData(data);clearTpuForm();renderTpuEntries();
+}
+$("tpuDate").value=new Date().toISOString().slice(0,10);
+$("tpuShift").addEventListener("change",renderTpuOperatorOptions);
+$("manageTpuOperators").addEventListener("click",openTpuOperatorsManager);
+$("closeTpuOperatorsManager").addEventListener("click",()=>{$("tpuOperatorsManager").hidden=true;});
+$("saveTpuOperators").addEventListener("click",saveTpuOperators);
+renderTpuOperatorOptions();
+$("tpuSizeRows").addEventListener("input",event=>{const row=event.target.closest("tr");if(!row||!event.target.matches("input"))return;const injected=Number(row.querySelector('[data-tpu-field="injected"]').value)||0,bad=Number(row.querySelector('[data-tpu-field="bad"]').value)||0;row.querySelector("[data-tpu-good]").textContent=tpuDisplayNumber(Math.max(0,injected-bad));});
+$("addTpuEntry").addEventListener("click",addTpuEntry);
+$("clearTpuForm").addEventListener("click",clearTpuForm);
+$("operariosTpuBack").addEventListener("click",showHome);
 
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
 $("addFormatInput").addEventListener("change",event=>{

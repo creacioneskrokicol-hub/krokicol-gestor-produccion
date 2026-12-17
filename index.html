@@ -51,8 +51,12 @@
         <small>Seguimiento de los procesos</small><span class="module-status">Disponible</span>
       </button>
       <button class="module-card" data-section="operarios" type="button">
-        <span class="module-icon">♙</span><strong>Registro de Operarios</strong>
+        <span class="module-icon">♙</span><strong>Registro de Operarios Planta</strong>
         <small>Producción por operario, color y talla en cada lote</small><span class="module-status">Disponible</span>
+      </button>
+      <button class="module-card" data-section="operarios-tpu" type="button">
+        <span class="module-icon">♙</span><strong>Registro de Operarios TPU</strong>
+        <small>Registro informativo por referencia, color, operario y talla</small><span class="module-status">Disponible</span>
       </button>
       <button class="module-card" data-section="inventario" type="button">
         <span class="module-icon">▥</span><strong>Inventario Cajas</strong>
@@ -210,11 +214,38 @@
   </main>
 
   <main class="formats-screen" id="operariosView" hidden>
-  <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>REGISTRO DE OPERARIOS</small></div></div><button class="back-home" id="operariosBack" type="button">← Menú principal</button></header>
+  <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>REGISTRO DE OPERARIOS PLANTA</small></div></div><button class="back-home" id="operariosBack" type="button">← Menú principal</button></header>
   <section class="formats-container operarios-container">
-    <div class="formats-heading"><div><p class="eyebrow">CONTROL POR LOTE</p><h1>REGISTRO DE OPERARIOS</h1><p class="muted">Selecciona una referencia y lote para registrar la producción de cada operario.</p></div></div>
+    <div class="formats-heading"><div><p class="eyebrow">CONTROL POR LOTE</p><h1>REGISTRO DE OPERARIOS PLANTA</h1><p class="muted">Selecciona una referencia y lote para registrar la producción de cada operario.</p></div></div>
     <div class="operarios-lot-list" id="operariosLotList"></div>
     <section class="program-card operarios-detail" id="operariosDetail" hidden></section>
+  </section>
+</main>
+
+<main class="formats-screen" id="operariosTpuView" hidden>
+  <header class="topbar"><div class="brand"><span class="brand-mark">K</span><div><strong>KROKICOL</strong><small>REGISTRO DE OPERARIOS TPU</small></div></div><button class="back-home" id="operariosTpuBack" type="button">← Menú principal</button></header>
+  <section class="formats-container operarios-container">
+    <div class="formats-heading"><div><p class="eyebrow">REGISTRO INFORMATIVO</p><h1>REGISTRO DE OPERARIOS TPU</h1><p class="muted">Registra la producción por fecha, referencia, color y operario. Cada registro admite hasta cuatro tallas.</p></div></div>
+    <section class="program-card tpu-form-card">
+      <div class="tpu-form-title"><h2>Agregar registro</h2><button class="button secondary" id="manageTpuOperators" type="button">＋ Registrar operarios</button></div>
+      <section class="tpu-operators-manager" id="tpuOperatorsManager" hidden>
+        <div class="tpu-manager-heading"><div><h3>Lista de operarios</h3><p class="muted">Agrega los nombres que estarán disponibles para seleccionar en los registros. El turno se indica en cada registro.</p></div><button class="button secondary" id="closeTpuOperatorsManager" type="button">Cerrar</button></div>
+        <div class="tpu-add-operator"><label for="newTpuOperatorName">Nombre del operario</label><div><input type="text" id="newTpuOperatorName" placeholder="Nombre y apellido" autocomplete="off"><button class="button primary" id="addTpuOperator" type="button">＋ Agregar operario</button></div></div>
+        <div id="tpuOperatorList" class="tpu-operator-list"></div>
+      </section>
+      <div class="tpu-fields">
+        <label>Fecha<input type="date" id="tpuDate"></label>
+        <label>Turno<select id="tpuShift"><option value="">Seleccionar turno</option><option value="MAÑANA">MAÑANA</option><option value="TARDE">TARDE</option><option value="NOCHE">NOCHE</option></select></label>
+        <label>Referencia<input type="text" id="tpuReference" placeholder="Ej. I18BL" autocomplete="off"></label>
+        <label>Color<input type="text" id="tpuColor" placeholder="Color" autocomplete="off"></label>
+        <label>Nombre del operario<select id="tpuOperator" disabled><option value="">Seleccionar operario</option></select></label>
+      </div>
+      <h3>Tallas registradas (máximo 4)</h3>
+      <div class="table-scroll"><table class="tpu-input-table"><thead><tr><th>N.º</th><th>Talla</th><th>Inyectadas</th><th>Malas</th><th>Buenas (auto.)</th></tr></thead><tbody id="tpuSizeRows"><tr data-tpu-row="0"><th>1</th><td><input type="text" data-tpu-field="size" placeholder="Talla" autocomplete="off"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="injected"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="bad"></td><td class="tpu-good" data-tpu-good="0">-</td></tr><tr data-tpu-row="1"><th>2</th><td><input type="text" data-tpu-field="size" placeholder="Talla" autocomplete="off"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="injected"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="bad"></td><td class="tpu-good" data-tpu-good="1">-</td></tr><tr data-tpu-row="2"><th>3</th><td><input type="text" data-tpu-field="size" placeholder="Talla" autocomplete="off"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="injected"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="bad"></td><td class="tpu-good" data-tpu-good="2">-</td></tr><tr data-tpu-row="3"><th>4</th><td><input type="text" data-tpu-field="size" placeholder="Talla" autocomplete="off"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="injected"></td><td><input type="number" min="0" step="1" value="0" data-tpu-field="bad"></td><td class="tpu-good" data-tpu-good="3">-</td></tr></tbody></table></div>
+      <div class="operarios-form-actions"><button class="button primary" id="addTpuEntry" type="button">＋ Agregar a la tabla</button><button class="button secondary" id="clearTpuForm" type="button">Limpiar campos</button></div>
+      <p class="library-footnote">Las buenas se calculan automáticamente: inyectadas menos malas. Las malas no pueden superar las inyectadas. Puedes dejar vacías las filas de tallas que no se utilizaron.</p>
+    </section>
+    <section class="operarios-accumulated tpu-accumulated"><div class="operarios-detail-head"><h2>Registros acumulados</h2></div><div class="table-scroll" id="tpuAccumulated"></div></section>
   </section>
 </main>
 
@@ -263,14 +294,9 @@
       <div class="inventory-table-scroll">
         <div class="inventory-table-layout">
           <table class="inventory-table inventory-main-table">
-            <thead><tr><th>N.º</th><th>REFERENCIA</th><th>CANTIDAD</th></tr></thead>
-            <tbody id="inventoryTableBody"><tr><td colspan="3" class="inventory-empty">Cargando referencias…</td></tr></tbody>
-            <tfoot><tr><th colspan="2">TOTAL DE CAJAS</th><th id="inventoryGrandTotal">0</th></tr></tfoot>
-          </table>
-          <table class="inventory-adjustment-table" aria-label="Ajuste de cantidad por referencia">
-            <thead><tr><th>AJUSTE DE CANTIDAD</th></tr></thead>
-            <tbody id="inventoryAdjustmentBody"><tr><td class="inventory-empty">—</td></tr></tbody>
-            <tfoot><tr><th aria-label="Sin ajuste"></th></tr></tfoot>
+            <thead><tr><th>N.º</th><th>REFERENCIA</th><th>CANTIDAD</th><th class="inventory-adjustment-heading">AJUSTE DE CANTIDAD</th></tr></thead>
+            <tbody id="inventoryTableBody"><tr><td colspan="4" class="inventory-empty">Cargando referencias…</td></tr></tbody>
+            <tfoot><tr><th colspan="2">TOTAL DE CAJAS</th><th id="inventoryGrandTotal">0</th><th></th></tr></tfoot>
           </table>
         </div>
       </div>

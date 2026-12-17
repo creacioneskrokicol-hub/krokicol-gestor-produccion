@@ -725,3 +725,185 @@ body.modal-open{overflow:hidden}
 .signature-home-button .module-status{margin-top:auto}
 @media(max-width:720px){.backup-panel{grid-template-columns:1fr}.signature-home-button{min-height:120px}}
 
+
+
+/* Registro de Operarios TPU: formulario independiente con cuatro tallas manuales. */
+.tpu-form-card{padding:22px;margin-top:18px}.tpu-form-card h2{margin:0 0 18px;font-size:21px}.tpu-form-card h3{margin:22px 0 12px;font-size:16px}.tpu-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.tpu-fields label{display:grid;gap:7px;font-size:12px;font-weight:800;color:#46534f}.tpu-fields input,.tpu-input-table input{width:100%;height:40px;border:1px solid #d7e1dc;border-radius:8px;padding:0 10px;font:inherit;background:#fff;color:var(--ink);min-width:90px}.tpu-input-table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}.tpu-input-table th{background:#edf3ef;color:#43534d;padding:10px;border-bottom:1px solid var(--line);text-align:center}.tpu-input-table td{padding:8px 10px;border-bottom:1px solid #e6ece8}.tpu-input-table .tpu-good{font-weight:900;color:#08735d;background:#f3f8f4;text-align:center;min-width:110px}.tpu-accumulated{margin-top:26px}.tpu-output-table thead tr:nth-child(2) th{background:#e4eee8;font-size:11px}.tpu-output-table td:nth-child(5){text-align:left}
+@media(max-width:760px){.tpu-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.tpu-fields{grid-template-columns:1fr}.tpu-form-card{padding:14px}}
+
+/* Registro TPU: separación visual entre datos generales y grupos de tallas. */
+.tpu-fields select{width:100%;height:40px;border:1px solid #d7e1dc;border-radius:8px;padding:0 10px;font:inherit;background:#fff;color:var(--ink);min-width:90px}
+.tpu-output-table{border-collapse:separate!important;border-spacing:0;min-width:100%;}
+.tpu-output-table thead tr:first-child th.tpu-meta-group{background:#dcebe3;color:#123b36;font-weight:900;letter-spacing:.06em;border-bottom:2px solid #9eb9ac}
+.tpu-output-table thead tr:first-child th.tpu-size-group{background:#d9e7f3;color:#17394d;border-left:2px solid #9aafc0;border-right:2px solid #9aafc0;border-bottom:2px solid #9aafc0}
+.tpu-output-table thead tr:nth-child(2) th{background:#edf3ef;font-size:11px;border-bottom:2px solid #9eb9ac}
+.tpu-output-table th:nth-child(1),.tpu-output-table td:nth-child(1){border-right:1px solid #b9c9c1}
+.tpu-output-table th:nth-child(6),.tpu-output-table td:nth-child(6){border-right:3px solid #78988a}
+.tpu-output-table tbody td:nth-child(6){text-align:left}
+.tpu-output-table tbody td:nth-child(3){border-right:1px solid #d0dcd5}
+.tpu-output-table tbody td:nth-child(6n+9){border-right:2px solid #9aafc0}
+.tpu-output-table tbody tr:nth-child(even){background:#f5f8f6}
+.tpu-output-table tbody td{border-bottom:1px solid #dce5df}
+
+
+/* v93 - Presentación refinada de la tabla acumulada TPU */
+.tpu-accumulated{margin-top:30px;padding-bottom:8px}
+.tpu-accumulated .operarios-detail-head{margin-bottom:14px}
+.tpu-accumulated .operarios-detail-head h2{font-size:24px;letter-spacing:-.025em;color:var(--ink)}
+.tpu-accumulated .table-scroll{width:100%;overflow:auto;border:1px solid #dbe5df;border-radius:14px;background:#fff;box-shadow:0 8px 24px rgba(18,59,54,.055);scrollbar-width:thin;scrollbar-color:#aebfb5 #f1f5f2}
+.tpu-output-table{width:100%;min-width:1050px;border-collapse:separate!important;border-spacing:0!important;font-size:12px;color:#263630;background:#fff}
+.tpu-output-table thead th{position:sticky;top:0;z-index:2;text-align:center;vertical-align:middle;padding:12px 11px;white-space:nowrap}
+.tpu-output-table thead tr:first-child th.tpu-meta-group{background:#dcebe3;color:#17483e;border:0;border-bottom:2px solid #a9c4b6;text-align:left;padding-left:16px;font-size:11px;letter-spacing:.1em}
+.tpu-output-table thead tr:first-child th.tpu-size-group{background:#dce8f1;color:#24445b;border:0;border-left:1px solid #b5c8d6;border-bottom:2px solid #a9bfce;font-size:13px;font-weight:900;min-width:175px}
+.tpu-output-table thead tr:nth-child(2) th{background:#f0f5f2;color:#52645c;border:0;border-bottom:1px solid #d7e2dc;font-size:10px;letter-spacing:.045em;padding:10px 8px}
+.tpu-output-table thead tr:nth-child(2) th:nth-child(6){border-right:3px solid #9eb7aa}
+.tpu-output-table tbody td{padding:12px 11px;border:0;border-bottom:1px solid #e7eee9;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums;transition:background-color .15s ease}
+.tpu-output-table tbody tr:nth-child(odd){background:#fff}
+.tpu-output-table tbody tr:nth-child(even){background:#f7faf8}
+.tpu-output-table tbody tr:hover{background:#edf5f0}
+.tpu-output-table tbody tr:last-child td{border-bottom:0}
+.tpu-output-table tbody td:nth-child(1){color:#60736a;font-weight:800;border-right:1px solid #e1e9e4}
+.tpu-output-table tbody td:nth-child(2),.tpu-output-table tbody td:nth-child(3){color:#56675f}
+.tpu-output-table tbody td:nth-child(4){font-weight:800;color:#234c40;text-transform:uppercase}
+.tpu-output-table tbody td:nth-child(5){font-weight:700;color:#34463e;text-transform:capitalize}
+.tpu-output-table tbody td:nth-child(6){font-weight:800;color:#253c33;text-align:left;border-right:3px solid #9eb7aa;min-width:125px}
+.tpu-output-table tbody td:nth-child(3){border-right:1px solid #e1e9e4}
+.tpu-output-table tbody td:nth-child(6n+9){border-right:1px solid #c7d7ce}
+.tpu-output-table tbody td:last-child{border-left:1px solid #e1e9e4;min-width:86px}
+.tpu-output-table tbody td button,.tpu-output-table tbody td [data-delete-tpu]{border:0;background:#fff0ee;color:#b33b32;border-radius:8px;padding:7px 10px;font:inherit;font-weight:800;cursor:pointer}
+.tpu-output-table tbody td button:hover,.tpu-output-table tbody td [data-delete-tpu]:hover{background:#ffe1dd;color:#8f211b}
+.tpu-output-table tbody tr:first-child td{border-top:0}
+.tpu-accumulated .muted{padding:16px 18px;border:1px dashed #cbd9d1;border-radius:12px;background:#f8faf9;color:#697970}
+@media(max-width:760px){.tpu-accumulated .operarios-detail-head h2{font-size:21px}.tpu-output-table{min-width:980px}.tpu-output-table thead th{padding:10px 8px}.tpu-output-table tbody td{padding:10px 8px}}
+
+/* TPU: separadores verticales para lectura de datos generales y grupos de tallas */
+.tpu-table-scroll{width:100%;max-width:100%;overflow-x:auto;border:1px solid #d8e3dd;border-radius:12px;background:#fff;}
+.tpu-output-table{width:100%;min-width:980px;border-collapse:separate!important;border-spacing:0;}
+.tpu-output-table thead tr:first-child th.tpu-meta-group{border-right:3px solid #78988a!important;}
+.tpu-output-table thead tr:first-child th.tpu-size-group{border-left:2px solid #9aafc0!important;border-right:2px solid #9aafc0!important;}
+.tpu-output-table thead tr:nth-child(2) th:nth-child(2),.tpu-output-table tbody td:nth-child(2),
+.tpu-output-table thead tr:nth-child(2) th:nth-child(3),.tpu-output-table tbody td:nth-child(3),
+.tpu-output-table thead tr:nth-child(2) th:nth-child(4),.tpu-output-table tbody td:nth-child(4),
+.tpu-output-table thead tr:nth-child(2) th:nth-child(5),.tpu-output-table tbody td:nth-child(5),
+.tpu-output-table thead tr:nth-child(2) th:nth-child(6),.tpu-output-table tbody td:nth-child(6){border-right:1.5px solid #c5d4cc!important;}
+.tpu-output-table thead tr:nth-child(2) th:nth-child(6),.tpu-output-table tbody td:nth-child(6){border-right:3px solid #78988a!important;}
+.tpu-output-table tbody td.tpu-size-end{border-right:2px solid #9aafc0!important;}
+.tpu-output-table tbody td:nth-child(1){border-right:1px solid #c5d4cc!important;}
+.tpu-output-table tbody td:nth-child(4){font-weight:700;text-align:left;}
+.tpu-output-table tbody td:nth-child(5){font-weight:700;}
+.tpu-output-table .tpu-action-head{border-left:1px solid #c5d4cc!important;}
+.tpu-output-table tbody td:last-child{border-left:1px solid #c5d4cc!important;}
+
+
+/* v95 - Separadores completos entre grupos de tallas TPU */
+.tpu-output-table thead tr:nth-child(2) th:nth-child(3n+9),
+.tpu-output-table tbody td:nth-child(3n+9) {
+  border-right: 2px solid #9aafc0 !important;
+}
+.tpu-output-table thead tr:nth-child(2) th:nth-child(3n+9) {
+  border-right-color: #9aafc0 !important;
+}
+.tpu-output-table tbody td.tpu-size-end {
+  border-right: 2px solid #9aafc0 !important;
+}
+.tpu-output-table thead tr:nth-child(2) th.tpu-action-head,
+.tpu-output-table tbody td:last-child {
+  border-left: 1px solid #c5d4cc !important;
+}
+
+/* v97 - Resumen desplegable de rendimiento por operario TPU */
+.tpu-operator-summaries{margin-top:28px;display:grid;gap:14px}
+.tpu-summary-heading h3{margin:0 0 5px;font-size:22px;color:#1f302a}
+.tpu-summary-heading p{margin:0 0 4px}
+.tpu-operator-card{border:1px solid #d7e3dc;border-radius:14px;background:#fff;overflow:hidden;box-shadow:0 5px 18px rgba(24,55,42,.045)}
+.tpu-operator-card>summary{list-style:none;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 18px;cursor:pointer;background:#f7faf8}
+.tpu-operator-card>summary::-webkit-details-marker{display:none}
+.tpu-operator-card>summary:after{content:"＋";margin-left:auto;color:#176052;font-size:20px;font-weight:800}
+.tpu-operator-card[open]>summary:after{content:"−"}
+.tpu-operator-name{font-size:17px;font-weight:850;color:#173f35;text-transform:uppercase}
+.tpu-operator-meta{font-size:12px;color:#687970;background:#eaf1ed;border-radius:20px;padding:5px 9px}
+.tpu-operator-kpis{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.tpu-operator-kpis span{font-size:11px;letter-spacing:.04em;color:#5c6d64;background:#fff;border:1px solid #e1e9e4;border-radius:8px;padding:6px 9px}
+.tpu-operator-kpis b{font-size:13px;color:#174c3e;margin-left:4px}
+.tpu-operator-content{padding:14px 16px 17px;border-top:1px solid #e5ece8}
+.tpu-summary-table{width:100%;min-width:850px;border-collapse:separate;border-spacing:0;font-size:12px;text-align:center}
+.tpu-summary-table th,.tpu-summary-table td{padding:10px 9px;border-right:1px solid #dce6e0;border-bottom:1px solid #e5ece8;white-space:nowrap}
+.tpu-summary-table thead tr:first-child th{background:#dce9f3;color:#29485d;font-weight:850}
+.tpu-summary-table thead tr:first-child th[rowspan]{background:#e0eee7;color:#23483b}
+.tpu-summary-table thead tr:nth-child(2) th{background:#f0f5f2;color:#52665b}
+.tpu-summary-table tbody tr:nth-child(even){background:#f7faf8}
+.tpu-summary-table tbody td.tpu-summary-ref{font-weight:850;color:#1b5142}
+.tpu-summary-table tbody td:nth-child(2){font-weight:700;text-transform:capitalize}
+.tpu-summary-table .tpu-summary-total,.tpu-summary-table .tpu-summary-total-head{background:#f0f5ed;font-weight:850;color:#285443}
+.tpu-summary-table tfoot th{background:#e8f0eb;color:#254a3c;font-weight:850}
+.tpu-summary-table tfoot td{background:#f3f7f4;font-weight:800}
+.tpu-summary-table tfoot .tpu-summary-grand-label{background:#dcece3}
+.tpu-summary-table tfoot .tpu-summary-grand th,.tpu-summary-table tfoot .tpu-summary-grand td{background:#fff0cf;color:#3c3826;font-weight:900;border-top:2px solid #d7c28c}
+@media(max-width:760px){.tpu-operator-card>summary{gap:8px;padding:13px}.tpu-operator-kpis{width:100%;margin-left:0}.tpu-operator-card>summary:after{position:absolute;right:22px}.tpu-operator-content{padding:10px}.tpu-summary-heading h3{font-size:20px}}
+
+.tpu-form-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px}.tpu-form-title h2{margin:0}.tpu-operators-manager{border:1px solid #d8e5de;background:#f8fbf9;border-radius:12px;padding:16px;margin:0 0 18px}.tpu-manager-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}.tpu-manager-heading h3{margin:0 0 4px}.tpu-manager-heading p{margin:0}.tpu-manager-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.tpu-manager-grid fieldset{border:1px solid #dce6e0;border-radius:9px;padding:12px;display:grid;gap:9px;min-width:0}.tpu-manager-grid legend{font-size:12px;font-weight:850;color:#175244;padding:0 6px}.tpu-manager-grid label{display:grid;gap:5px;font-size:11px;font-weight:750;color:#53635b}.tpu-manager-grid input,.tpu-fields select{height:40px;border:1px solid #d7e1dc;border-radius:8px;padding:0 10px;font:inherit;background:#fff;color:var(--ink);min-width:0;width:100%}.tpu-fields select:disabled{background:#f0f3f1;color:#7a8580}@media(max-width:760px){.tpu-manager-grid{grid-template-columns:1fr}.tpu-manager-heading{align-items:flex-start}}
+
+/* v100: lista única de operarios TPU */
+.tpu-add-operator{display:grid;gap:7px;margin:8px 0 16px;max-width:680px}.tpu-add-operator>label{font-size:12px;font-weight:800;color:#53635b}.tpu-add-operator>div{display:flex;gap:10px;align-items:center}.tpu-add-operator input{height:42px;flex:1;min-width:0;border:1px solid #d7e1dc;border-radius:8px;padding:0 12px;font:inherit;background:#fff;color:var(--ink)}.tpu-operator-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.tpu-operator-list-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid #dce6e0;border-radius:9px;background:#fff;color:var(--ink);font-size:13px}.tpu-operator-list-item b{color:#175244;margin-right:5px}@media(max-width:760px){.tpu-add-operator>div{align-items:stretch;flex-direction:column}.tpu-operator-list{grid-template-columns:1fr}}
+
+/* v101 - Divisiones completas entre las tallas del rendimiento individual TPU */
+.tpu-summary-table thead tr:first-child th.tpu-summary-size-group{
+  border-left:2px solid #9aafc0!important;
+  border-right:2px solid #9aafc0!important;
+}
+.tpu-summary-table thead tr:nth-child(2) th.tpu-size-end,
+.tpu-summary-table tbody td.tpu-size-end,
+.tpu-summary-table tfoot td.tpu-size-end{
+  border-right:2px solid #9aafc0!important;
+}
+
+/* v102 - Presentación en mayúsculas de los datos ingresados por usuarios */
+input[type="text"], input[type="search"], input[type="tel"], textarea, select {
+  text-transform: uppercase;
+}
+tbody td, .tpu-operator-name, .tpu-operator-meta {
+  text-transform: uppercase;
+}
+
+/* v103: las filas del panel de ajustes se sincronizan con las referencias */
+.inventory-table-layout{align-items:start}
+.inventory-main-table,.inventory-adjustment-table{border-collapse:collapse}
+.inventory-main-table tbody tr,.inventory-adjustment-table tbody tr{box-sizing:border-box}
+.inventory-adjustment-table tbody td{vertical-align:middle}
+
+/* v104: Inventario Cajas usa una sola tabla para garantizar alineación real */
+.inventory-table-layout{display:block!important;min-width:0!important}
+.inventory-main-table{width:100%!important;min-width:1050px;table-layout:fixed}
+.inventory-main-table thead th:nth-child(1){width:13%}
+.inventory-main-table thead th:nth-child(2){width:32%}
+.inventory-main-table thead th:nth-child(3){width:30%}
+.inventory-main-table thead th:nth-child(4){width:25%;background:#eaf2ee;color:#123b36}
+.inventory-main-table tbody td.inventory-adjustment-cell{padding:8px 10px;vertical-align:middle}
+.inventory-inline-adjustment{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;min-width:0}
+.inventory-inline-sign{flex:0 0 48px}
+.inventory-inline-amount{flex:1 1 90px;width:90px;min-width:0}
+.inventory-inline-update{flex:0 0 auto;white-space:nowrap}
+.inventory-main-table .inventory-group-row th{background:#d8e8f2!important}
+@media(max-width:760px){.inventory-main-table{min-width:1050px}.inventory-inline-adjustment{gap:5px}}
+
+
+/* v105: bandas alternas para identificar con claridad cada referencia */
+.inventory-main-table tbody tr.inventory-data-row:not(.inventory-stripe) > td {
+  background-color: #ffffff !important;
+}
+.inventory-main-table tbody tr.inventory-data-row.inventory-stripe > td {
+  background-color: #fff4cc !important;
+}
+.inventory-main-table tbody tr.inventory-data-row > td {
+  transition: background-color .15s ease;
+}
+
+
+/* v106: el total general queda blanco, sin seguir el patrón de filas alternas */
+.inventory-main-table tfoot,
+.inventory-main-table tfoot tr,
+.inventory-main-table tfoot th,
+.inventory-main-table tfoot td {
+  background: #ffffff !important;
+}

@@ -907,3 +907,69 @@ tbody td, .tpu-operator-name, .tpu-operator-meta {
 .inventory-main-table tfoot td {
   background: #ffffff !important;
 }
+
+
+/* Ajuste de existencias desde los botones +/- del inventario de material. */
+#materialCellAdjustmentDescription{margin:0 0 4px;color:#687873;font-size:14px}
+#materialCellAdjustmentAmount{font-size:18px;font-weight:700}
+#materialCellAdjustmentForm .inventory-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+
+/* Inventario Cajas: ajuste +/- dentro de la celda de cantidad. */
+.inventory-quantity-cell .material-quantity-cell{max-width:125px;grid-template-columns:24px minmax(34px,1fr) 24px}
+#inventoryCellAdjustmentDescription{margin:0 0 4px;color:#687873;font-size:14px}
+#inventoryCellAdjustmentAmount{font-size:18px;font-weight:700}
+#inventoryCellAdjustmentForm .inventory-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+
+
+/* Inventario Cajas: centrar y expandir la tabla completa dentro de su tarjeta. */
+.inventory-table-layout{
+  display:block !important;
+  width:100%;
+  min-width:0 !important;
+  margin-inline:auto;
+}
+.inventory-main-table{
+  display:table;
+  width:100% !important;
+  min-width:520px;
+  margin-inline:auto;
+}
+
+
+/* Corrección definitiva: Inventario Cajas utiliza únicamente tres columnas. */
+.inventory-table-scroll{
+  display:block !important;
+  width:100% !important;
+  max-width:100% !important;
+}
+.inventory-table-layout{
+  display:block !important;
+  width:100% !important;
+  min-width:0 !important;
+  max-width:none !important;
+}
+.inventory-table-layout > .inventory-main-table{
+  display:table !important;
+  width:100% !important;
+  min-width:0 !important;
+  max-width:none !important;
+  table-layout:fixed !important;
+  margin:0 auto !important;
+}
+.inventory-main-table thead th:nth-child(1){width:14% !important}
+.inventory-main-table thead th:nth-child(2){width:36% !important}
+.inventory-main-table thead th:nth-child(3){width:50% !important}
+.inventory-main-table thead th:nth-child(4),
+.inventory-main-table tbody td:nth-child(4),
+.inventory-main-table tfoot th:nth-child(4),
+.inventory-main-table tfoot td:nth-child(4){display:none !important}
+.inventory-main-table .inventory-group-row th{width:auto !important}
+
+
+/* TPU: exportación general e individual, con metadatos en rendimiento. */
+.tpu-general-export,.tpu-operator-export{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:12px 14px;border:1px solid #dce8e1;border-radius:10px;background:#f7faf8;color:#607168;font-size:13px}
+.tpu-operator-export{margin:0 0 12px;background:#fff}
+.tpu-summary-table{min-width:1120px}
+.tpu-summary-table thead th[rowspan="2"]{background:#e0eee7;color:#23483b}
+.tpu-summary-table tbody td:nth-child(1),.tpu-summary-table tbody td:nth-child(2),.tpu-summary-table tbody td:nth-child(3){white-space:nowrap}
+.tpu-summary-table tbody td:nth-child(4){font-weight:850;color:#1b5142}

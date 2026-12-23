@@ -97,7 +97,7 @@ function applyUserPermissions(user) {
   document.body.classList.toggle("inventory-viewer", inventoryViewer);
   document.querySelectorAll("[data-section]").forEach(button => {
     const key = button.dataset.section;
-    button.hidden = inventoryViewer && !["inventario", "inventario-material"].includes(key);
+    button.hidden = inventoryViewer && !["inventario", "inventario-material", "inventario-insumos"].includes(key);
   });
   // Todos pueden consultar la biblioteca maestra; solo el administrador la modifica.
   document.querySelectorAll(".formats-guide-section").forEach(section => { section.hidden = false; });
@@ -124,7 +124,7 @@ function applyInventoryReadOnlyUI() {
   if (!isInventoryOnlyUser()) return;
   const hide = selector => document.querySelectorAll(selector).forEach(el => { el.hidden = true; });
   // Inventarios puede navegar y consultar, pero no ejecutar acciones de producción.
-  hide("#newProgramButton, #saveProgramButton, #finishProgramButton, #openFormatPicker, #addColorRow, #importProductionBackup, #exportProductionBackup, #addFormatInput, .upload-button, .remove-format, #openReferencesButton, #openMaterialReferencesButton, #clearOperariosEntries, #addOperarioEntry, #clearOperarioForm, #downloadOperariosExcel, #addTpuEntry, #clearTpuForm, #manageTpuOperators, #saveTpuOperators, #downloadFromPreview, [data-delete-tpu], [data-delete-lot], [data-delete-operario], [data-remove-color], [data-remove-inventory], .backup-panel");
+  hide("#newProgramButton, #saveProgramButton, #openFormatPicker, #addColorRow, #importProductionBackup, #exportProductionBackup, #addFormatInput, .upload-button, .remove-format, #openReferencesButton, #openMaterialReferencesButton, #clearOperariosEntries, #addOperarioEntry, #clearOperarioForm, #downloadOperariosExcel, #addTpuEntry, #clearTpuForm, #manageTpuOperators, #saveTpuOperators, #downloadFromPreview, [data-delete-tpu], [data-delete-lot], [data-delete-operario], [data-remove-color], [data-remove-inventory], .backup-panel");
 
   const readOnlyRoots = ["#programacionView", "#operariosView", "#operariosTpuView", "#areasView", "#sectionView", "#formatsView", "#blankFormatsView"];
   readOnlyRoots.forEach(rootSelector => {
@@ -163,7 +163,7 @@ function applyInventoryReadOnlyUI() {
 // desde consola o desde un control que se haya renderizado después.
 document.addEventListener("click", event => {
   if (isInventoryViewer()) {
-    const blocked = event.target.closest("#downloadInventoryExcelButton, #downloadMaterialExcelButton, #openReferencesButton, #openMaterialReferencesButton, [data-remove-inventory], [id*='download' i]");
+    const blocked = event.target.closest("#downloadInventoryExcelButton, #downloadMaterialExcelButton, #downloadSupplyExcelButton, #openReferencesButton, #openMaterialReferencesButton, #openSupplyReferencesButton, [data-remove-inventory], [id*='download' i]");
     if (blocked) { event.preventDefault(); event.stopImmediatePropagation(); alert("Tu perfil solo puede consultar los inventarios."); return; }
   }
   if (!isInventoryOnlyUser()) return;
@@ -179,9 +179,9 @@ document.addEventListener("click", event => {
 
 function applyInventoryViewerUI() {
   if (!isInventoryViewer()) return;
-  const allowedRoots = ["#inventoryView", "#materialInventoryView"];
+  const allowedRoots = ["#inventoryView", "#materialInventoryView", "#supplyInventoryView"];
   document.querySelectorAll("[data-section]").forEach(button => {
-    if (!["inventario", "inventario-material"].includes(button.dataset.section)) button.hidden = true;
+    if (!["inventario", "inventario-material", "inventario-insumos"].includes(button.dataset.section)) button.hidden = true;
   });
   document.querySelectorAll(".backup-panel, .formats-guide-section, .session-actions").forEach(el => el.hidden = true);
   document.querySelectorAll("#inventoryView button, #materialInventoryView button").forEach(button => {
@@ -285,14 +285,15 @@ function showHome() {
   $("programacionView").hidden = true;
   $("inventoryView").hidden = true;
   $("materialInventoryView").hidden = true;
+  $("supplyInventoryView").hidden = true;
   $("blankFormatsView").hidden = true;
 }
-function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","blankFormatsView","operariosView","operariosTpuView","areasView","lotsView","signatureView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
+function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","supplyInventoryView","blankFormatsView","operariosView","operariosTpuView","areasView","lotsView","signatureView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
 function openSection(key, addHistory = true) {
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
   }
-  if (isInventoryViewer() && !["inventario", "inventario-material"].includes(key)) { alert("Tu usuario solo tiene acceso de consulta a los inventarios."); return; }
+  if (isInventoryViewer() && !["inventario", "inventario-material", "inventario-insumos"].includes(key)) { alert("Tu usuario solo tiene acceso de consulta a los inventarios."); return; }
   if (key === "firma-digital") { hideMainViews(); $("signatureView").hidden = false; openSignatureView(); return; }
   if (key === "lotes") { hideMainViews(); $("lotsView").hidden = false; renderLotsDashboard(false); return; }
   if (key === "operarios") { hideMainViews(); $("operariosView").hidden = false; renderOperariosLots(); return; }
@@ -303,6 +304,7 @@ function openSection(key, addHistory = true) {
   if (key === "programacion") { $("homeScreen").hidden = true; $("sectionView").hidden = true; $("formatsView").hidden = true; $("programacionView").hidden = false; $("inventoryView").hidden = true; showLotList(); return; }
   if (key === "inventario") { hideMainViews(); $("inventoryView").hidden = false; startInventory(); return; }
   if (key === "inventario-material") { hideMainViews(); $("materialInventoryView").hidden = false; startMaterialInventory(); return; }
+  if (key === "inventario-insumos") { hideMainViews(); $("supplyInventoryView").hidden = false; startSupplyInventory(); return; }
   const section = sections[key]; if (!section) return;
   $("sectionTitle").textContent = section.title; $("sectionDescription").textContent = section.description;
   $("homeScreen").hidden = true; $("sectionView").hidden = false; $("formatsView").hidden = true; $("programacionView").hidden = true;
@@ -813,8 +815,26 @@ function renderLotsDashboard(preserveYear = true) {
     const p = row.program;
     const date = p.programDate || p.startDate || "—";
     const status = p.status === "finished" ? "Terminado" : "En proceso";
-    return `<tr><td>${row.sequence || index+1}</td><td><strong>${escapeHtml(p.lot || "—")}</strong></td><td>${escapeHtml(p.reference || "Sin referencia")}</td><td>${escapeHtml(date)}</td><td><span class="lot-status ${p.status === "finished" ? "finished" : "in-progress"}">${status}</span></td></tr>`;
+    return `<tr><td>${row.sequence || index+1}</td><td><strong>${escapeHtml(p.lot || "—")}</strong></td><td>${escapeHtml(p.reference || "Sin referencia")}</td><td>${escapeHtml(date)}</td><td><div class="lot-status-actions"><span class="lot-status ${p.status === "finished" ? "finished" : "in-progress"}">${status}</span>${p.status === "finished" ? `<button class="button small-button secondary" type="button" data-reopen-lot="${escapeHtml(p.id)}">Reabrir lote</button>` : ""}</div></td></tr>`;
   }).join("") : '<tr><td colspan="5" class="lots-empty-cell">No hay lotes programados para este año.</td></tr>';
+  body.querySelectorAll("[data-reopen-lot]").forEach(button => button.addEventListener("click", () => {
+    const id = button.dataset.reopenLot;
+    if (!canOperateProduction()) { alert("Tu usuario no tiene permisos para reabrir lotes."); return; }
+    const program = getPrograms().find(item => item.id === id);
+    if (!program || program.status !== "finished") return;
+    const label = `${program.reference || "Sin referencia"} - ${program.lot || "Sin lote"}`;
+    if (!confirm(`¿Deseas reabrir el lote ${label} y devolverlo al estado EN PROCESO? Podrás continuar editándolo y sus registros actuales se conservarán.`)) return;
+    const programs = getPrograms();
+    const index = programs.findIndex(item => item.id === id);
+    if (index < 0) return;
+    const updated = { ...programs[index], status: "in-progress" };
+    delete updated.finishedAt;
+    programs[index] = updated;
+    savePrograms(programs);
+    renderLotsDashboard();
+    if (typeof renderLotList === "function") renderLotList();
+    if (typeof renderProductionAreaLots === "function") renderProductionAreaLots();
+  }));
 }
 function downloadLotsListExcel() {
   if (!window.XLSX) { alert("No está disponible la herramienta para generar Excel."); return; }
@@ -886,7 +906,7 @@ function openProgram(id=null,inline=false){
   const now=new Date(),today=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
   const data=old||{reference:"",lot:"",startDate:"",endDate:"",sizes:"",programDate:today,colors:Array.from({length:4},(_,i)=>({name:`COLOR ${i+1}`})),formats:[],capellada:Array(4).fill(""),correas:Array(4).fill(""),capelladaColors:null,correasColors:null,correasPlastisol:Array(4).fill(""),correasPlastisolColors:null};
   ["pReference","pLot","pStartDate","pEndDate","pSizes","pProgramDate","pMixSLabel","pMixLLabel"].forEach(k=>$(k).disabled=!!locked);
-  $("saveProgramButton").hidden=!!locked;$("finishProgramButton").hidden=!!locked;$("openFormatPicker").disabled=!!locked;
+  $("saveProgramButton").hidden=!!locked;$("openFormatPicker").disabled=!!locked;
   $("pReference").value=data.reference||"";$("pStartDate").value=data.startDate||"";$("pEndDate").value=data.endDate||"";$("pSizes").value=data.sizes||"";$("pProgramDate").value=data.programDate||today;
   $("pLot").value=data.lot||"";
   $("pMixSLabel").value=data.mixSLabel??"S";$("pMixLLabel").value=data.mixLLabel??"L";
@@ -988,8 +1008,6 @@ function saveCurrentProgram(){
   // la tarjeta permanece desplegada y los campos conservan su contenido.
   updateReferenceSuggestions();
 }
-async function finishCurrentProgram(){const d=collectProgram();if(!validateProgram(d))return;if(!confirm("¿Terminar este lote? Quedará cerrado y se descargará su programación en Excel."))return;d.status="finished";d.endDate=d.endDate||new Date().toISOString().slice(0,10);persistProgram(d);try{await downloadProgramExcel(d)}catch(e){console.error(e);alert("El lote quedó terminado, pero no se pudo generar el Excel. Comprueba la conexión.")}showLotList()}
-async function downloadProgramExcel(d){if(!window.XLSX)throw Error("No está disponible la herramienta Excel");const res=await fetch("templates/01_PROGRAMACI_N.xlsx");if(!res.ok)throw Error("No se encontró la plantilla oficial");const wb=XLSX.read(await res.arrayBuffer(),{type:"array",cellStyles:true}),ws=wb.Sheets["PROGRAMACIÓN"]||wb.Sheets[wb.SheetNames[0]];const put=(cell,v)=>{if(v!==undefined&&v!==null&&v!=="")ws[cell]={...(ws[cell]||{}),t:"s",v:String(v)}};put("A1",`PROGRAMACIÓN - ${d.reference} - LOTE ${d.lot}`);put("A2",`FECHA DE INICIO: ${d.startDate||""}`);put("D2",`FECHA DE FINALIZACIÓN: ${d.endDate||""}`);put("A3",`TALLAS: ${d.sizes||""}`);put("D3",`FECHA DE PROGRAMACIÓN: ${d.programDate||""}`);d.colors.forEach((c,i)=>{let n=i+6;put(`A${n}`,c.name);put(`B${n}`,c.rfe);put(`C${n}`,c.mixS);put(`D${n}`,c.mixL);put(`E${n}`,c.programming);put(`F${n}`,c.observations)});if(d.formats.includes("capellada"))d.capellada.forEach((v,i)=>{put(`A${15+i}`,d.capelladaColors?.[i]||d.colors[i]?.name||`COLOR ${i+1}`);put(`B${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`A${n}`])ws[`A${n}`].v="";if(ws[`B${n}`])ws[`B${n}`].v=""}if(d.formats.includes("correas"))d.correas.forEach((v,i)=>{put(`D${15+i}`,d.correasColors?.[i]||d.colors[i]?.name||`COLOR ${i+1}`);put(`E${15+i}`,v)});else for(let n=11;n<=18;n++){if(ws[`D${n}`])ws[`D${n}`].v="";if(ws[`E${n}`])ws[`E${n}`].v=""}if(d.formats.includes("correasPlastisol")){const cloneStyle=(from,to)=>{if(ws[from])ws[to]={...ws[from],...(ws[from].s?{s:JSON.parse(JSON.stringify(ws[from].s))}:{})};};for(let r=11;r<=18;r++){cloneStyle(`D${r}`,`G${r}`);cloneStyle(`E${r}`,`H${r}`)}put("G11","CORREAS PLASTISOL");put("G12","COLOR");put("H12","PROGRAMACIÓN");d.correasPlastisol.forEach((v,i)=>{put(`G${15+i}`,d.correasPlastisolColors?.[i]||`COLOR ${i+1}`);put(`H${15+i}`,v)});ws["!cols"]=[...(ws["!cols"]||[]),{wch:18},{wch:18}];ws["!ref"]="A1:H18"}writeProductionExcel(wb,formatDownloadName(d.reference,d.lot,"Programación"),{cellStyles:true})}
 function safeName(x){return String(x||"").replace(/[\\/:*?"<>|]+/g,"_").replace(/\s+/g,"_")}
 function formatDownloadName(reference, lot, format){const clean=v=>String(v||"").replace(/[\\/:*?"<>|]+/g,"-").replace(/\s+/g," ").trim();return `${clean(reference)} - ${clean(lot)} - ${clean(format)}.xlsx`;}
 ["capellada","correas","correasPlastisol"].forEach(area=>{
@@ -1002,7 +1020,7 @@ $('mainColorRows').addEventListener('input',e=>{const t=e.target;if(t.matches('[
 $('newProgramButton').addEventListener('click',()=>openProgram());$('backToLots').addEventListener('click',showLotList);$('programBack').addEventListener('click',showHome);
 $('lotsBack').addEventListener('click',showHome);
 $('lotsYearFilter').addEventListener('change',()=>renderLotsDashboard(true));
-$('downloadLotsExcel').addEventListener('click',downloadLotsListExcel);$('openFormatPicker').addEventListener('click',openFormatModal);$('closeFormatModal').addEventListener('click',()=>$('formatModal').hidden=true);$('cancelFormatSelection').addEventListener('click',()=>$('formatModal').hidden=true);$('confirmFormatSelection').addEventListener('click',()=>{draftSelectedFormats=[...$('formatChoiceGrid').querySelectorAll('input:checked')].map(x=>x.value);$('formatModal').hidden=true;renderSelectedFormatChips()});$('saveProgramButton').addEventListener('click',saveCurrentProgram);$('finishProgramButton').addEventListener('click',finishCurrentProgram);
+$('downloadLotsExcel').addEventListener('click',downloadLotsListExcel);$('openFormatPicker').addEventListener('click',openFormatModal);$('closeFormatModal').addEventListener('click',()=>$('formatModal').hidden=true);$('cancelFormatSelection').addEventListener('click',()=>$('formatModal').hidden=true);$('confirmFormatSelection').addEventListener('click',()=>{draftSelectedFormats=[...$('formatChoiceGrid').querySelectorAll('input:checked')].map(x=>x.value);$('formatModal').hidden=true;renderSelectedFormatChips()});$('saveProgramButton').addEventListener('click',saveCurrentProgram);
 $('pReference').addEventListener('change',()=>{const ref=$('pReference').value.trim().toLowerCase();if(currentProgramId)return;const prev=getPrograms().filter(x=>x.reference.trim().toLowerCase()===ref).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""))[0];if(prev&&confirm(`¿Usar como sugerencia los colores, tallas y formatos de ${prev.reference}?`)){$('pSizes').value=prev.sizes||"";renderColorRows(prev.colors||[]);draftSelectedFormats=[...(prev.formats||[])];renderAreaRows("capellada",prev.capelladaColors,prev.capellada||[]);renderAreaRows("correas",prev.correasColors,prev.correas||[]);renderAreaRows("correasPlastisol",prev.correasPlastisolColors,prev.correasPlastisol||[]);renderSelectedFormatChips()}});
 
 // Biblioteca local de plantillas: las plantillas originales se incluyen en /templates.
@@ -1355,7 +1373,7 @@ function productionAreaFormats(program){
 function renderProductionAreaFormatList(program){
   const formats=productionAreaFormats(program);
   if(!formats.length)return '<div class="production-area-empty">Este lote no tiene formatos seleccionados en Programación.</div>';
-  return `<div class="production-area-formats"><div class="production-area-formats-heading"><strong>Formatos programados</strong><span>Orden de Programación</span></div>${formats.map((id,index)=>{const names={empaque_pegue:'Empaque de Pegue',empaque_linea:'Empaque de Línea'};const name=names[id]||AREA_FORMAT_NAMES[id]||id,configured=['capellada','correas','correasPlastisol','planta','pegue','linea','empaque_pegue','empaque_linea'].includes(id);return `<div class="production-area-format-row ${configured?'is-clickable':''}" ${configured?`role="button" tabindex="0" data-production-format="${id}" data-program-id="${escapeHtml(program.id)}"`:''}><span class="production-area-format-number">${index+1}</span><span class="production-area-format-name">${escapeHtml(name)}</span><span class="production-area-format-status">${configured?'Abrir formato →':'Pendiente de configurar'}</span></div>${configured?`<section class="production-format-detail" id="productionFormatDetail-${escapeHtml(program.id)}-${id}" hidden></section>`:''}`}).join('')}<div class="production-area-bulk-actions"><button class="button primary" type="button" data-download-all-formats="${escapeHtml(program.id)}">↓ Descargar todo (.xlsx)</button><span>Un solo Excel con todos los formatos seleccionados del lote</span></div></div>`;
+  return `<div class="production-area-formats"><div class="production-area-formats-heading"><strong>Formatos programados</strong><span>Orden de Programación</span></div>${formats.map((id,index)=>{const names={empaque_pegue:'Empaque de Pegue',empaque_linea:'Empaque de Línea'};const name=names[id]||AREA_FORMAT_NAMES[id]||id,configured=['capellada','correas','correasPlastisol','planta','pegue','linea','empaque_pegue','empaque_linea'].includes(id);return `<div class="production-area-format-row ${configured?'is-clickable':''}" ${configured?`role="button" tabindex="0" data-production-format="${id}" data-program-id="${escapeHtml(program.id)}"`:''}><span class="production-area-format-number">${index+1}</span><span class="production-area-format-name">${escapeHtml(name)}</span><span class="production-area-format-status">${configured?'Abrir formato →':'Pendiente de configurar'}</span></div>${configured?`<section class="production-format-detail" id="productionFormatDetail-${escapeHtml(program.id)}-${id}" hidden></section>`:''}`}).join('')}<div class="production-area-bulk-actions"><button class="button primary" type="button" data-download-all-formats="${escapeHtml(program.id)}">↓ Descargar todo (.xlsx)</button>${program.status==="finished"?'<span class="lot-status finished">Lote terminado</span>':`<button class="button secondary" type="button" data-finish-production-lot="${escapeHtml(program.id)}">Terminar lote</button>`}<span>Un solo Excel con todos los formatos seleccionados del lote</span></div></div>`;
 }
 function attachProductionFormatHandlers(program){
   productionAreaFormats(program).forEach(format=>{
@@ -1365,6 +1383,20 @@ function attachProductionFormatHandlers(program){
   });
   const bulkButton=$('areasLotList')?.querySelector(`[data-download-all-formats="${CSS.escape(program.id)}"]`);
   if(bulkButton)bulkButton.addEventListener('click',()=>downloadAllProductionFormats(program,bulkButton));
+  const finishButton=$('areasLotList')?.querySelector(`[data-finish-production-lot="${CSS.escape(program.id)}"]`);
+  if(finishButton)finishButton.addEventListener('click',()=>{
+    if(!canOperateProduction()){alert("Tu usuario no tiene permisos para terminar lotes.");return;}
+    const label=`${program.reference||"Sin referencia"} - ${program.lot||"Sin lote"}`;
+    if(!confirm(`¿Confirmas que deseas terminar el lote ${label}?`))return;
+    const programs=getPrograms();
+    const index=programs.findIndex(item=>item.id===program.id);
+    if(index<0)return;
+    programs[index]={...programs[index],status:"finished",finishedAt:new Date().toISOString()};
+    savePrograms(programs);
+    renderProductionAreaLots();
+    renderLotList();
+    if(typeof renderLotsDashboard==="function")renderLotsDashboard();
+  });
 }
 $("areasBack").addEventListener("click",showHome);
 
@@ -2272,9 +2304,9 @@ function renderTpuEntries(){
   sizes.sort((a,b)=>a.localeCompare(b,"es",{numeric:true,sensitivity:"base"}));
   const sizeHeaders=sizes.map(size=>`<th class="tpu-size-group" colspan="3">${escapeHtml(size)}</th>`).join("");
   const subHeaders=sizes.map(()=>'<th class="tpu-subhead">INY</th><th class="tpu-subhead">BUENO</th><th class="tpu-subhead">MALO</th>').join("");
-  const mainTable=`<div class="tpu-table-scroll"><table class="operarios-output-table tpu-output-table"><thead><tr><th class="tpu-meta-group" colspan="6">DATOS DEL REGISTRO</th>${sizeHeaders}<th class="tpu-action-head" rowspan="2">Acción</th></tr><tr><th>N.º</th><th>Fecha</th><th>Turno</th><th>Operario</th><th>Referencia</th><th>Color</th>${subHeaders}</tr></thead><tbody>${entries.map((entry,index)=>{const bySize={};(entry.sizes||[]).forEach(item=>{bySize[item.size]={injected:item.injected,good:item.good,bad:item.bad};});return `<tr><td>${index+1}</td><td>${escapeHtml(entry.date||"")}</td><td>${escapeHtml(entry.shift||"")}</td><td>${escapeHtml(entry.operator||"")}</td><td>${escapeHtml(entry.reference||"")}</td><td>${escapeHtml(entry.color||"")}</td>${sizes.map(size=>{const q=bySize[size]||{};return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("")}<td><button type="button" class="text-danger" data-delete-tpu="${escapeHtml(entry.id)}">Eliminar</button></td></tr>`;}).join("")}</tbody></table></div>`;
+  const mainTable=`<div class="tpu-general-export"><span>Descarga todos los registros y el rendimiento individual de cada operario.</span><button type="button" class="button primary" id="downloadTpuGeneralExcel">↓ Descargar Excel general (.xlsx)</button></div><div class="tpu-table-scroll"><table class="operarios-output-table tpu-output-table"><thead><tr><th class="tpu-meta-group" colspan="6">DATOS DEL REGISTRO</th>${sizeHeaders}<th class="tpu-action-head" rowspan="2">Acción</th></tr><tr><th>N.º</th><th>Fecha</th><th>Turno</th><th>Operario</th><th>Referencia</th><th>Color</th>${subHeaders}</tr></thead><tbody>${entries.map((entry,index)=>{const bySize={};(entry.sizes||[]).forEach(item=>{bySize[item.size]={injected:item.injected,good:item.good,bad:item.bad};});return `<tr><td>${index+1}</td><td>${escapeHtml(entry.date||"")}</td><td>${escapeHtml(entry.shift||"")}</td><td>${escapeHtml(entry.operator||"")}</td><td>${escapeHtml(entry.reference||"")}</td><td>${escapeHtml(entry.color||"")}</td>${sizes.map(size=>{const q=bySize[size]||{};return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("")}<td><button type="button" class="text-danger" data-delete-tpu="${escapeHtml(entry.id)}">Eliminar</button></td></tr>`;}).join("")}</tbody></table></div>`;
 
-  // Resumen por operario: se calcula directamente desde los registros TPU existentes.
+  // Resumen por operario: conserva cada registro individual para mostrar N.º, fecha y turno.
   const operatorGroups=new Map();
   entries.forEach(entry=>{
     const operator=String(entry.operator||"Sin nombre").trim()||"Sin nombre";
@@ -2283,42 +2315,85 @@ function renderTpuEntries(){
     operatorGroups.get(key).entries.push(entry);
   });
   const summaries=[...operatorGroups.values()].map(group=>{
-    const refs=new Map();
-    group.entries.forEach(entry=>{
-      const ref=String(entry.reference||"").trim(),color=String(entry.color||"").trim(),key=`${ref.toLocaleLowerCase("es")}||${color.toLocaleLowerCase("es")}`;
-      if(!refs.has(key))refs.set(key,{reference:ref,color,bySize:{}});
-      const row=refs.get(key);
-      (entry.sizes||[]).forEach(item=>{
-        const size=String(item.size||"").trim();if(!size)return;
-        if(!row.bySize[size])row.bySize[size]={injected:0,good:0,bad:0};
-        row.bySize[size].injected+=Number(item.injected)||0;row.bySize[size].good+=Number(item.good)||0;row.bySize[size].bad+=Number(item.bad)||0;
-      });
-    });
-    const rows=[...refs.values()].sort((a,b)=>a.reference.localeCompare(b.reference,"es",{numeric:true})||a.color.localeCompare(b.color,"es"));
     const sizeTotals={};sizes.forEach(size=>sizeTotals[size]={injected:0,good:0,bad:0});
-    rows.forEach(row=>sizes.forEach(size=>{const q=row.bySize[size]||{};sizeTotals[size].injected+=q.injected||0;sizeTotals[size].good+=q.good||0;sizeTotals[size].bad+=q.bad||0;}));
-    const grand={injected:0,good:0,bad:0};sizes.forEach(size=>{grand.injected+=sizeTotals[size].injected;grand.good+=sizeTotals[size].good;grand.bad+=sizeTotals[size].bad;});
-    return {name:group.name,rows,sizeTotals,grand,referenceCount:rows.length};
+    const grand={injected:0,good:0,bad:0};
+    group.entries.forEach(entry=>(entry.sizes||[]).forEach(item=>{
+      const size=String(item.size||"").trim();if(!size)return;
+      if(!sizeTotals[size])sizeTotals[size]={injected:0,good:0,bad:0};
+      sizeTotals[size].injected+=Number(item.injected)||0;
+      sizeTotals[size].good+=Number(item.good)||0;
+      sizeTotals[size].bad+=Number(item.bad)||0;
+      grand.injected+=Number(item.injected)||0;
+      grand.good+=Number(item.good)||0;
+      grand.bad+=Number(item.bad)||0;
+    }));
+    const refs=new Set(group.entries.map(entry=>`${String(entry.reference||"").trim().toLocaleLowerCase("es")}||${String(entry.color||"").trim().toLocaleLowerCase("es")}`));
+    return {name:group.name,entries:group.entries,sizeTotals,grand,referenceCount:refs.size};
   }).sort((a,b)=>a.name.localeCompare(b.name,"es",{sensitivity:"base"}));
   const operatorPanels=summaries.map((summary,index)=>{
-    // Cada operario ve únicamente las tallas en las que tiene cantidades registradas.
-    const operatorSizes=sizes.filter(size=>summary.rows.some(row=>{
-      const q=row.bySize[size];
-      return q && ((Number(q.injected)||0)!==0 || (Number(q.good)||0)!==0 || (Number(q.bad)||0)!==0);
-    }));
+    const operatorSizes=sizes.filter(size=>summary.entries.some(entry=>(entry.sizes||[]).some(item=>String(item.size||"").trim()===size&&((Number(item.injected)||0)!==0||(Number(item.good)||0)!==0||(Number(item.bad)||0)!==0))));
     const operatorSizeHeaders=operatorSizes.map(size=>`<th class="tpu-size-group tpu-summary-size-group" colspan="3">${escapeHtml(size)}</th>`).join("");
     const operatorSubHeaders=operatorSizes.map(()=>'<th class="tpu-subhead">INY</th><th class="tpu-subhead">BUENO</th><th class="tpu-subhead tpu-size-end">MALO</th>').join("");
-    const sizeTotalCells=operatorSizes.map(size=>{const q=summary.sizeTotals[size];return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("");
-    const refRows=summary.rows.map(row=>{
-      const rowTotal={injected:0,good:0,bad:0};
-      const cells=operatorSizes.map(size=>{const q=row.bySize[size]||{injected:0,good:0,bad:0};rowTotal.injected+=q.injected;rowTotal.good+=q.good;rowTotal.bad+=q.bad;return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("");
-      return `<tr><td class="tpu-summary-ref">${escapeHtml(row.reference)}</td><td>${escapeHtml(row.color)}</td>${cells}<td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.injected)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.good)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.bad)}</td></tr>`;
+    const sizeTotalCells=operatorSizes.map(size=>{const q=summary.sizeTotals[size]||{injected:0,good:0,bad:0};return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("");
+    const refRows=summary.entries.map((entry,entryIndex)=>{
+      const bySize={};(entry.sizes||[]).forEach(item=>{bySize[String(item.size||"").trim()]={injected:Number(item.injected)||0,good:Number(item.good)||0,bad:Number(item.bad)||0};});
+      let rowTotal={injected:0,good:0,bad:0};
+      const cells=operatorSizes.map(size=>{const q=bySize[size]||{injected:0,good:0,bad:0};rowTotal.injected+=q.injected;rowTotal.good+=q.good;rowTotal.bad+=q.bad;return `<td>${tpuDisplayNumber(q.injected)}</td><td>${tpuDisplayNumber(q.good)}</td><td class="tpu-size-end">${tpuDisplayNumber(q.bad)}</td>`;}).join("");
+      return `<tr><td>${entryIndex+1}</td><td>${escapeHtml(entry.date||"")}</td><td>${escapeHtml(entry.shift||"")}</td><td class="tpu-summary-ref">${escapeHtml(entry.reference||"")}</td><td>${escapeHtml(entry.color||"")}</td>${cells}<td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.injected)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.good)}</td><td class="tpu-summary-total">${tpuDisplayNumber(rowTotal.bad)}</td></tr>`;
     }).join("");
-    return `<details class="tpu-operator-card" ${index===0?'open':''}><summary><span class="tpu-operator-name">${escapeHtml(summary.name)}</span><span class="tpu-operator-meta">${summary.referenceCount} referencia(s)</span><span class="tpu-operator-kpis"><span>INY <b>${summary.grand.injected}</b></span><span>BUENAS <b>${summary.grand.good}</b></span><span>MALAS <b>${summary.grand.bad}</b></span></span></summary><div class="tpu-operator-content"><div class="tpu-table-scroll tpu-summary-scroll"><table class="tpu-summary-table"><thead><tr><th rowspan="2">Referencia</th><th rowspan="2">Color</th>${operatorSizeHeaders}<th class="tpu-summary-total-head" colspan="3">TOTAL POR REFERENCIA</th></tr><tr>${operatorSubHeaders}<th>INY</th><th>BUENO</th><th>MALO</th></tr></thead><tbody>${refRows}</tbody><tfoot><tr><th colspan="2">TOTAL POR TALLA</th>${sizeTotalCells}<th colspan="3" class="tpu-summary-grand-label"></th></tr></tfoot></table></div></div></details>`;
+    return `<details class="tpu-operator-card" ${index===0?'open':''}><summary><span class="tpu-operator-name">${escapeHtml(summary.name)}</span><span class="tpu-operator-meta">${summary.referenceCount} referencia(s)</span><span class="tpu-operator-kpis"><span>INY <b>${summary.grand.injected}</b></span><span>BUENAS <b>${summary.grand.good}</b></span><span>MALAS <b>${summary.grand.bad}</b></span></span></summary><div class="tpu-operator-content"><div class="tpu-operator-export"><span>Detalle y rendimiento de ${escapeHtml(summary.name)}</span><button type="button" class="button secondary" data-download-tpu-operator="${escapeHtml(summary.name)}">↓ Descargar Excel individual</button></div><div class="tpu-table-scroll tpu-summary-scroll"><table class="tpu-summary-table"><thead><tr><th rowspan="2">N.º</th><th rowspan="2">Fecha</th><th rowspan="2">Turno</th><th rowspan="2">Referencia</th><th rowspan="2">Color</th>${operatorSizeHeaders}<th class="tpu-summary-total-head" colspan="3">TOTAL POR REGISTRO</th></tr><tr>${operatorSubHeaders}<th>INY</th><th>BUENO</th><th>MALO</th></tr></thead><tbody>${refRows}</tbody><tfoot><tr><th colspan="5">TOTAL POR TALLA</th>${sizeTotalCells}<th colspan="3" class="tpu-summary-grand-label"></th></tr></tfoot></table></div></div></details>`;
   }).join("");
   host.innerHTML=`${mainTable}<section class="tpu-operator-summaries"><div class="tpu-summary-heading"><h3>Rendimiento por operario</h3><p class="muted">Resumen automático de referencias, colores, tallas y cantidades acumuladas.</p></div>${operatorPanels}</section>`;
+  $("downloadTpuGeneralExcel")?.addEventListener("click",()=>downloadTpuExcel(entries,null).catch(error=>{console.error(error);alert("No se pudo generar el Excel general de TPU.");}));
+  host.querySelectorAll("[data-download-tpu-operator]").forEach(button=>button.addEventListener("click",()=>{const name=button.dataset.downloadTpuOperator;const selected=entries.filter(entry=>String(entry.operator||"").trim().toLocaleLowerCase("es")===name.trim().toLocaleLowerCase("es"));downloadTpuExcel(selected,name).catch(error=>{console.error(error);alert("No se pudo generar el Excel individual de TPU.");});}));
   host.querySelectorAll("[data-delete-tpu]").forEach(button=>button.addEventListener("click",()=>{if(!confirm("¿Eliminar este registro TPU?"))return;const data=getTpuData();delete data[button.dataset.deleteTpu];data._deletedIds=Array.isArray(data._deletedIds)?data._deletedIds:[];if(!data._deletedIds.includes(button.dataset.deleteTpu))data._deletedIds.push(button.dataset.deleteTpu);saveTpuData(data);renderTpuEntries();}));
 }
+function downloadTpuExcel(entries,operatorName=null){
+  if(!window.XLSX)throw Error("No está disponible la herramienta Excel.");
+  if(!entries.length){alert("No hay registros para descargar.");return Promise.resolve();}
+  const sorted=[...entries].sort((a,b)=>String(a.date||"").localeCompare(String(b.date||""))||String(a.shift||"").localeCompare(String(b.shift||""))||String(a.createdAt||"").localeCompare(String(b.createdAt||"")));
+  const sizes=[];sorted.forEach(entry=>(entry.sizes||[]).forEach(item=>{const size=String(item.size||"").trim();if(size&&!sizes.includes(size))sizes.push(size);}));
+  sizes.sort((a,b)=>a.localeCompare(b,"es",{numeric:true,sensitivity:"base"}));
+  const title=operatorName?`RENDIMIENTO TPU - ${operatorName}`:"REGISTRO GENERAL DE OPERARIOS TPU";
+  const totalCols=6+sizes.length*3;
+  const top=[title,...Array(Math.max(0,totalCols-1)).fill("")];
+  const subtitle=[`Registros: ${sorted.length}`,`Operario(s): ${operatorName||"Todos"}`,`Generado: ${new Date().toLocaleString("es-CO")}`];
+  const header1=["N.º","Fecha","Turno","Operario","Referencia","Color"];
+  sizes.forEach(size=>header1.push(size,"",""));
+  const header2=["","","","","",""];
+  sizes.forEach(()=>header2.push("INY","BUENO","MALO"));
+  const rows=[top,subtitle,[],header1,header2];
+  const totals={};sizes.forEach(size=>totals[size]={injected:0,good:0,bad:0});
+  sorted.forEach((entry,index)=>{
+    const bySize={};(entry.sizes||[]).forEach(item=>bySize[String(item.size||"").trim()]=item);
+    const row=[index+1,entry.date||"",entry.shift||"",entry.operator||"",entry.reference||"",entry.color||""];
+    sizes.forEach(size=>{const q=bySize[size]||{};const injected=Number(q.injected)||0,good=Number(q.good)||0,bad=Number(q.bad)||0;row.push(injected,good,bad);totals[size].injected+=injected;totals[size].good+=good;totals[size].bad+=bad;});
+    rows.push(row);
+  });
+  const totalRow=["","","","","TOTALES",""];
+  sizes.forEach(size=>totalRow.push(totals[size].injected,totals[size].good,totals[size].bad));
+  rows.push(totalRow);
+  const ws=XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"]=[{wch:7},{wch:14},{wch:13},{wch:24},{wch:18},{wch:18},...sizes.flatMap(()=>[{wch:11},{wch:11},{wch:11}])];
+  ws["!merges"]=[{s:{r:0,c:0},e:{r:0,c:totalCols-1}},...Array.from({length:6},(_,c)=>({s:{r:3,c},e:{r:4,c}}))];
+  sizes.forEach((size,index)=>ws["!merges"].push({s:{r:3,c:6+index*3},e:{r:3,c:8+index*3}}));
+  ws["!freeze"]={xSplit:6,ySplit:5};
+  ws["!autofilter"]={ref:`A5:${XLSX.utils.encode_col(totalCols-1)}${5+sorted.length}`};
+  const setStyle=(r,c,style)=>{const cell=ws[XLSX.utils.encode_cell({r,c})];if(cell)cell.s=style;};
+  const titleStyle={font:{bold:true,color:{rgb:"FFFFFF"},sz:16},fill:{fgColor:{rgb:"12443B"}},alignment:{horizontal:"center",vertical:"center"}};
+  const metaStyle={font:{bold:true,color:{rgb:"31564A"}},fill:{fgColor:{rgb:"EAF2ED"}},alignment:{vertical:"center"}};
+  const headStyle={font:{bold:true,color:{rgb:"FFFFFF"}},fill:{fgColor:{rgb:"1C5A4D"}},alignment:{horizontal:"center",vertical:"center",wrapText:true},border:{bottom:{style:"medium",color:{rgb:"AFC7BA"}}}};
+  const sizeStyle={font:{bold:true,color:{rgb:"25485B"}},fill:{fgColor:{rgb:"DCE9F3"}},alignment:{horizontal:"center",vertical:"center"},border:{left:{style:"thin",color:{rgb:"9AB0C0"}},right:{style:"thin",color:{rgb:"9AB0C0"}}}};
+  const totalStyle={font:{bold:true,color:{rgb:"244B3C"}},fill:{fgColor:{rgb:"DDECE3"}},alignment:{horizontal:"center"},border:{top:{style:"medium",color:{rgb:"8BAE9A"}}}};
+  for(let c=0;c<totalCols;c++){setStyle(0,c,titleStyle);setStyle(1,c,metaStyle);setStyle(3,c,c>=6?sizeStyle:headStyle);setStyle(4,c,headStyle);setStyle(5+sorted.length,c,totalStyle);}
+  for(let r=5;r<5+sorted.length;r++)for(let c=0;c<totalCols;c++)setStyle(r,c,{font:{color:{rgb:"24342E"},bold:c===0},fill:{fgColor:{rgb:(r-5)%2===0?"FFFFFF":"F2F7F4"}},alignment:{horizontal:c===3||c===4||c===5?"left":"center"},border:{bottom:{style:"thin",color:{rgb:"DCE7E0"}}}});
+  ws["!rows"]=[{hpt:30},{hpt:22},{hpt:8},{hpt:25},{hpt:22}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,operatorName?String(operatorName).replace(/[\\/?*\[\]:]/g," ").slice(0,31)||"Operario":"Registros TPU");
+  const date=new Date().toISOString().slice(0,10);const safeName=(operatorName||"General").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9_-]+/g,"_");
+  writeProductionExcel(wb,`Registro_TPU_${safeName}_${date}.xlsx`,{cellStyles:true});
+  return Promise.resolve();
+}
+
 function addTpuEntry(){
   const date=$("tpuDate").value,shift=$("tpuShift").value,reference=$("tpuReference").value.trim(),color=$("tpuColor").value.trim(),operator=$("tpuOperator").value.trim();
   if(!date||!shift||!reference||!color||!operator){alert("Completa la fecha, turno, referencia, color y nombre del operario.");return;}
@@ -2451,20 +2526,17 @@ function renderInventoryTable() {
       mainRows.push(`<tr class="inventory-data-row ${number % 2 === 0 ? "inventory-stripe" : ""}">
         <td>${number}</td>
         <td>${inventoryEscape(item.reference)}</td>
-        <td class="inventory-quantity-cell"><strong class="inventory-quantity">${quantity.toLocaleString("es-CO")}</strong></td>
-        <td class="inventory-adjustment-cell">
-          <div class="inventory-inline-adjustment" aria-label="Modificar cantidad de ${inventoryEscape(item.reference)}">
-            <select class="inventory-inline-sign" aria-label="Seleccionar sumar o restar" ${inventoryBusy ? "disabled" : ""}>
-              <option value="1">+</option><option value="-1">−</option>
-            </select>
-            <input class="inventory-inline-amount" type="number" min="1" step="1" inputmode="numeric" placeholder="Cantidad" aria-label="Cantidad a modificar para ${inventoryEscape(item.reference)}" data-inventory-inline="${inventoryEscape(item.id)}" ${inventoryBusy ? "disabled" : ""}>
-            <button type="button" class="inventory-inline-update" data-inventory-update="${inventoryEscape(item.id)}" ${inventoryBusy ? "disabled" : ""}>Actualizar</button>
+        <td class="inventory-quantity-cell">
+          <div class="material-quantity-cell" aria-label="Modificar cantidad de ${inventoryEscape(item.reference)}">
+            <button type="button" class="material-cell-adjust material-cell-minus" data-inventory-item="${inventoryEscape(item.id)}" data-inventory-sign="-1" aria-label="Restar cantidad de ${inventoryEscape(item.reference)}" ${inventoryBusy ? "disabled" : ""}>−</button>
+            <strong class="inventory-quantity">${quantity.toLocaleString("es-CO")}</strong>
+            <button type="button" class="material-cell-adjust material-cell-plus" data-inventory-item="${inventoryEscape(item.id)}" data-inventory-sign="1" aria-label="Agregar cantidad a ${inventoryEscape(item.reference)}" ${inventoryBusy ? "disabled" : ""}>+</button>
           </div>
         </td>
       </tr>`);
     });
     if (!mainRows.length) return;
-    mainParts.push(`<tr class="inventory-group-row"><th colspan="4">${inventoryEscape(group)}</th></tr>${mainRows.join("")}`);
+    mainParts.push(`<tr class="inventory-group-row"><th colspan="3">${inventoryEscape(group)}</th></tr>${mainRows.join("")}`);
   });
   body.innerHTML = mainParts.join("") || '<tr><td colspan="3" class="inventory-empty">No hay referencias registradas.</td></tr>';
   $("inventoryGrandTotal").textContent = total.toLocaleString("es-CO");
@@ -2686,36 +2758,230 @@ async function commitInlineInventoryAdjustment(itemId, sign, amount, input) {
       transaction.set(meta, {lastUser: auth.currentUser?.email || "Usuario", updatedAt: serverTimestamp()}, {merge: true});
     });
     setInventoryStatus(`Movimiento guardado: ${item.reference}`, "success");
+    return true;
   } catch (error) {
     console.error(error);
     alert(error.message || "No se pudo actualizar la cantidad. Verifica los permisos de Firestore.");
+    return false;
   } finally {
     inventoryBusy = false;
     renderInventoryTable();
   }
 }
 
-// El botón Actualizar guarda el ajuste directamente, sin ventana de confirmación.
-$("inventoryTableBody").addEventListener("click", event => {
-  const button = event.target.closest(".inventory-inline-update");
-  if (!button) return;
-  const row = button.closest("tr");
-  const input = row?.querySelector(".inventory-inline-amount");
-  const sign = Number(row?.querySelector(".inventory-inline-sign")?.value || 1);
-  const amount = Number(input?.value);
-  commitInlineInventoryAdjustment(button.dataset.inventoryUpdate, sign, amount, input);
+// Ajustes de Inventario Cajas mediante cuadro de cantidad, igual que los demás inventarios.
+let activeInventoryCellAdjustment = null;
+$("inventoryTableBody").addEventListener("click",event=>{
+  const button=event.target.closest("[data-inventory-item][data-inventory-sign]");
+  if(!button||!inventoryReady||inventoryBusy)return;
+  const item=inventoryItems.find(x=>x.id===button.dataset.inventoryItem&&x.active!==false);
+  const sign=Number(button.dataset.inventorySign);
+  if(!item||![-1,1].includes(sign))return;
+  activeInventoryCellAdjustment={itemId:item.id,sign};
+  $("inventoryCellAdjustmentTitle").textContent=sign>0?"Agregar existencias":"Restar existencias";
+  $("inventoryCellAdjustmentDescription").textContent=`${item.reference}. Existencia actual: ${Number(item.quantity||0).toLocaleString("es-CO")}.`;
+  $("inventoryCellAdjustmentAmount").value="";
+  $("inventoryCellAdjustmentMessage").textContent=sign>0?"Escribe cuántas unidades deseas agregar.":"Escribe cuántas unidades deseas restar.";
+  $("confirmInventoryCellAdjustment").disabled=false;
+  openInventoryModal("inventoryCellAdjustmentModal");
+  $("inventoryCellAdjustmentAmount").focus();
 });
-
-// Enter también activa Actualizar como atajo, sin confirmación adicional.
-$("inventoryTableBody").addEventListener("keydown", event => {
-  const input = event.target.closest(".inventory-inline-amount");
-  if (!input || event.key !== "Enter") return;
+function closeInventoryCellAdjustmentModal(){
+  closeInventoryModal("inventoryCellAdjustmentModal");
+  activeInventoryCellAdjustment=null;
+}
+$("closeInventoryCellAdjustment").addEventListener("click",closeInventoryCellAdjustmentModal);
+$("cancelInventoryCellAdjustment").addEventListener("click",closeInventoryCellAdjustmentModal);
+$("inventoryCellAdjustmentModal").addEventListener("click",event=>{
+  if(event.target.id==="inventoryCellAdjustmentModal")closeInventoryCellAdjustmentModal();
+});
+$("inventoryCellAdjustmentForm").addEventListener("submit",async event=>{
   event.preventDefault();
-  input.closest("tr")?.querySelector(".inventory-inline-update")?.click();
+  if(!activeInventoryCellAdjustment||!inventoryReady||inventoryBusy)return;
+  const amount=Number($("inventoryCellAdjustmentAmount").value);
+  if(!Number.isInteger(amount)||amount<1){
+    $("inventoryCellAdjustmentMessage").textContent="Ingresa un número entero mayor que cero.";
+    return;
+  }
+  const {itemId,sign}=activeInventoryCellAdjustment;
+  const item=inventoryItems.find(x=>x.id===itemId&&x.active!==false);
+  if(!item){closeInventoryCellAdjustmentModal();return;}
+  if(sign<0&&amount>Number(item.quantity||0)){
+    $("inventoryCellAdjustmentMessage").textContent="No puedes restar más unidades de las existencias disponibles.";
+    return;
+  }
+  const button=$("confirmInventoryCellAdjustment");
+  button.disabled=true;button.textContent="Actualizando…";
+  try{
+    const saved=await commitInlineInventoryAdjustment(itemId,sign,amount,$("inventoryCellAdjustmentAmount"));
+    if(saved)closeInventoryCellAdjustmentModal();
+  }catch(error){
+    console.error(error);
+    $("inventoryCellAdjustmentMessage").textContent=error.message||"No se pudo actualizar la existencia.";
+  }finally{
+    button.disabled=false;button.textContent="OK";
+  }
 });
 
 $("inventoryBack").addEventListener("click",showHome);
 
+
+
+// INVENTARIO DE INSUMOS: inventario independiente con una sola columna de cantidad.
+const SUPPLY_COLLECTION = "inventario_insumos";
+const SUPPLY_MOVEMENTS = "inventario_insumos_movimientos";
+const SUPPLY_META_COLLECTION = "inventario_insumos_meta";
+const SUPPLY_META_ID = "estado";
+let supplyItems = [];
+let supplyUnsubscribe = null;
+let supplyMetaUnsubscribe = null;
+let supplyReady = false;
+let activeSupplyCellAdjustment = null;
+function supplyDate(value) {
+  if (!value) return "—";
+  const date = value.toDate ? value.toDate() : new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("es-CO", {dateStyle:"short",timeStyle:"short"});
+}
+function setSupplyStatus(message, type="") {
+  const el=$("supplySyncStatus"); if(!el)return;
+  el.innerHTML=`<span class="sync-dot"></span> ${inventoryEscape(message)}`;
+  el.className=`inventory-sync ${type}`;
+}
+function sortedSupplyItems() {
+  return supplyItems.filter(x=>x.active!==false).sort((a,b)=>(a.color||"").localeCompare(b.color||"","es") || (a.reference||"").localeCompare(b.reference||"","es"));
+}
+function renderSupplyMeta(data={}) {
+  $("supplyLastUser").textContent=data.lastUser||"Sin movimientos registrados";
+  $("supplyLastDate").textContent=supplyDate(data.updatedAt);
+}
+function renderSupplyTable() {
+  const items=sortedSupplyItems(),body=$("supplyTableBody");
+  if(!items.length) body.innerHTML='<tr><td colspan="4" class="inventory-empty">Aún no hay referencias registradas. Usa “Modificar referencias” para agregar la primera.</td></tr>';
+  else body.innerHTML=items.map((item,index)=>`<tr><td>${index+1}</td><td>${inventoryEscape(item.color||"")}</td><td>${inventoryEscape(item.reference||"")}</td><td class="inventory-quantity"><div class="material-quantity-cell"><button type="button" class="material-cell-adjust material-cell-minus" data-supply-item="${inventoryEscape(item.id)}" data-supply-sign="-1" aria-label="Restar cantidad de ${inventoryEscape(item.reference)}">−</button><strong>${Number(item.quantity||0).toLocaleString("es-CO")}</strong><button type="button" class="material-cell-adjust material-cell-plus" data-supply-item="${inventoryEscape(item.id)}" data-supply-sign="1" aria-label="Agregar cantidad a ${inventoryEscape(item.reference)}">+</button></div></td></tr>`).join("");
+  $("supplyGrandTotal").textContent=items.reduce((sum,item)=>sum+Number(item.quantity||0),0).toLocaleString("es-CO");
+}
+function renderSupplyReferenceManager() {
+  const active=sortedSupplyItems();
+  $("supplyReferenceCount").textContent=`${active.length} referencias`;
+  const groups=[...new Set(active.map(x=>x.color||""))];
+  $("supplyReferenceManager").innerHTML=groups.map(color=>`<div class="inventory-manager-group"><strong>${inventoryEscape(color)}</strong>${active.filter(x=>(x.color||"")===color).map(item=>`<div class="inventory-manager-row"><span>${inventoryEscape(item.reference||"")}</span><button type="button" class="inventory-remove-reference" data-remove-supply="${inventoryEscape(item.id)}">Retirar</button></div>`).join("")}</div>`).join("")||'<p class="inventory-empty">No hay referencias activas.</p>';
+  $("supplyReferenceManager").querySelectorAll("[data-remove-supply]").forEach(button=>{
+    if(isInventoryOnlyUser())button.hidden=true;
+    button.addEventListener("click",()=>removeSupplyReference(button.dataset.removeSupply));
+  });
+}
+async function removeSupplyReference(id) {
+  if(isInventoryOnlyUser()){alert("Tu usuario no puede administrar referencias.");return;}
+  const item=supplyItems.find(x=>x.id===id);if(!item)return;
+  if(!confirm(`¿Retirar “${item.reference}” del insumo ${item.color}? Su historial se conservará.`))return;
+  try{
+    await setDoc(doc(db,SUPPLY_COLLECTION,id),{active:false,updatedAt:serverTimestamp()},{merge:true});
+    await addDoc(collection(db,SUPPLY_MOVEMENTS),{referenceId:id,color:item.color,reference:item.reference,type:"retirar_referencia",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
+    await setDoc(doc(db,SUPPLY_META_COLLECTION,SUPPLY_META_ID),{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+  }catch(error){console.error(error);alert("No se pudo retirar la referencia. Verifica los permisos de Firebase.");}
+}
+function startSupplyInventory() {
+  if(supplyUnsubscribe)supplyUnsubscribe();
+  if(supplyMetaUnsubscribe)supplyMetaUnsubscribe();
+  supplyReady=false;setSupplyStatus("Conectando inventario compartido…");
+  $("supplyTableBody").innerHTML='<tr><td colspan="4" class="inventory-empty">Conectando con Firebase…</td></tr>';
+  supplyUnsubscribe=onSnapshot(collection(db,SUPPLY_COLLECTION),snapshot=>{
+    supplyItems=snapshot.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.active!==false);
+    supplyReady=true;renderSupplyTable();setSupplyStatus("Sincronizado en tiempo real","success");
+    if(!$("supplyReferencesModal").hidden)renderSupplyReferenceManager();
+  },error=>{
+    console.error(error);setSupplyStatus("No se pudo sincronizar. Revisa permisos de Firebase.","error");
+    $("supplyTableBody").innerHTML='<tr><td colspan="4" class="inventory-empty">No se pudo cargar el inventario. Verifica la conexión y los permisos de Firestore.</td></tr>';
+  });
+  supplyMetaUnsubscribe=onSnapshot(doc(db,SUPPLY_META_COLLECTION,SUPPLY_META_ID),snap=>renderSupplyMeta(snap.exists()?snap.data():{}),error=>console.error(error));
+}
+async function applySupplyAdjustment(itemId,sign,amount) {
+  const item=supplyItems.find(x=>x.id===itemId&&x.active!==false);
+  if(!item)throw new Error("La referencia ya no está disponible.");
+  const movementRef=doc(collection(db,SUPPLY_MOVEMENTS));
+  const ref=doc(db,SUPPLY_COLLECTION,item.id);
+  const meta=doc(db,SUPPLY_META_COLLECTION,SUPPLY_META_ID);
+  await runTransaction(db,async transaction=>{
+    const snap=await transaction.get(ref);
+    if(!snap.exists()||snap.data().active===false)throw new Error("La referencia ya no está disponible.");
+    const previous=Number(snap.data().quantity||0),delta=sign*amount,next=previous+delta;
+    if(next<0)throw new Error("No hay existencias suficientes para realizar ese descuento.");
+    transaction.update(ref,{quantity:next,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.email||"Usuario"});
+    transaction.set(movementRef,{referenceId:item.id,color:item.color,reference:item.reference,measure:"quantity",measureLabel:"Cantidad",previous,delta,result:next,type:delta>0?"entrada":"salida",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp(),units:Math.abs(delta)});
+    transaction.set(meta,{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+  });
+}
+$("supplyTableBody").addEventListener("click",event=>{
+  const button=event.target.closest("[data-supply-item][data-supply-sign]");
+  if(!button||!supplyReady)return;
+  const item=supplyItems.find(x=>x.id===button.dataset.supplyItem&&x.active!==false);
+  const sign=Number(button.dataset.supplySign);
+  if(!item||![-1,1].includes(sign))return;
+  activeSupplyCellAdjustment={itemId:item.id,sign};
+  $("supplyCellAdjustmentTitle").textContent=sign>0?"Agregar existencias":"Restar existencias";
+  $("supplyCellAdjustmentDescription").textContent=`${item.color} · ${item.reference}. Existencia actual: ${Number(item.quantity||0).toLocaleString("es-CO")}.`;
+  $("supplyCellAdjustmentAmount").value="";
+  $("supplyCellAdjustmentMessage").textContent=sign>0?"Escribe cuántas unidades deseas agregar.":"Escribe cuántas unidades deseas restar.";
+  $("confirmSupplyCellAdjustment").disabled=false;
+  openInventoryModal("supplyCellAdjustmentModal");
+  $("supplyCellAdjustmentAmount").focus();
+});
+function closeSupplyCellAdjustmentModal(){closeInventoryModal("supplyCellAdjustmentModal");activeSupplyCellAdjustment=null;}
+$("closeSupplyCellAdjustment").addEventListener("click",closeSupplyCellAdjustmentModal);
+$("cancelSupplyCellAdjustment").addEventListener("click",closeSupplyCellAdjustmentModal);
+$("supplyCellAdjustmentModal").addEventListener("click",event=>{if(event.target.id==="supplyCellAdjustmentModal")closeSupplyCellAdjustmentModal();});
+$("supplyCellAdjustmentForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(!activeSupplyCellAdjustment||!supplyReady)return;
+  const amount=Number($("supplyCellAdjustmentAmount").value);
+  if(!Number.isInteger(amount)||amount<1){$("supplyCellAdjustmentMessage").textContent="Ingresa un número entero mayor que cero.";return;}
+  const {itemId,sign}=activeSupplyCellAdjustment;
+  const item=supplyItems.find(x=>x.id===itemId&&x.active!==false);
+  if(!item){closeSupplyCellAdjustmentModal();return;}
+  if(sign<0&&amount>Number(item.quantity||0)){$("supplyCellAdjustmentMessage").textContent="No puedes restar más unidades de las existencias disponibles.";return;}
+  const button=$("confirmSupplyCellAdjustment");button.disabled=true;button.textContent="Actualizando…";
+  try{await applySupplyAdjustment(itemId,sign,amount);closeSupplyCellAdjustmentModal();}
+  catch(error){console.error(error);$("supplyCellAdjustmentMessage").textContent=error.message||"No se pudo actualizar la existencia. Verifica la conexión y los permisos de Firebase.";}
+  finally{button.disabled=false;button.textContent="OK";renderSupplyTable();}
+});
+$("openSupplyReferencesButton").addEventListener("click",()=>{if(isInventoryOnlyUser())return;renderSupplyReferenceManager();openInventoryModal("supplyReferencesModal");});
+$("supplyInventoryBack").addEventListener("click",showHome);
+$("addSupplyReferenceForm").addEventListener("submit",async event=>{
+  event.preventDefault();if(isInventoryOnlyUser()){alert("Tu usuario no puede agregar referencias.");return;}
+  const color=$("newSupplyColor").value.trim().replace(/\s+/g," ").toLocaleUpperCase("es");
+  const reference=$("newSupplyReference").value.trim().replace(/\s+/g," ");
+  const quantity=Number($("newSupplyQuantity").value);
+  if(!color||!reference||!Number.isInteger(quantity)||quantity<0)return;
+  if(supplyItems.some(x=>x.active!==false&&(x.color||"").toLocaleLowerCase("es")===color.toLocaleLowerCase("es")&&(x.reference||"").toLocaleLowerCase("es")===reference.toLocaleLowerCase("es"))){alert("Esa referencia ya está registrada para ese insumo.");return;}
+  try{
+    const ref=doc(collection(db,SUPPLY_COLLECTION));
+    await setDoc(ref,{color,reference,quantity,active:true,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),createdBy:auth.currentUser?.email||"Usuario"});
+    await addDoc(collection(db,SUPPLY_MOVEMENTS),{referenceId:ref.id,color,reference,measure:"quantity",measureLabel:"Cantidad",previous:0,delta:quantity,result:quantity,type:"agregar_referencia",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp(),units:quantity});
+    await setDoc(doc(db,SUPPLY_META_COLLECTION,SUPPLY_META_ID),{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+    event.target.reset();$("newSupplyQuantity").value="0";
+  }catch(error){console.error(error);alert("No se pudo agregar la referencia. Verifica los permisos de Firestore.");}
+});
+$("downloadSupplyExcelButton").addEventListener("click",()=>{
+  const button=$("downloadSupplyExcelButton"),original=button.textContent;
+  if(!supplyReady){alert("Espera a que el inventario termine de sincronizarse antes de descargarlo.");return;}
+  button.disabled=true;button.textContent="Preparando Excel…";
+  try{
+    const items=sortedSupplyItems();
+    const rows=[["INVENTARIO DE INSUMOS"],["Última actualización",$("supplyLastUser").textContent,"Fecha",$("supplyLastDate").textContent],[],["N.º","INSUMO","REFERENCIA","CANTIDAD"]];
+    items.forEach((item,index)=>rows.push([index+1,item.color,item.reference,Number(item.quantity||0)]));
+    rows.push(["","","TOTAL",items.reduce((sum,item)=>sum+Number(item.quantity||0),0)]);
+    const ws=XLSX.utils.aoa_to_sheet(rows);ws["!cols"]=[{wch:8},{wch:18},{wch:24},{wch:16}];
+    const border={top:{style:"thin",color:{rgb:"18201E"}},bottom:{style:"thin",color:{rgb:"18201E"}},left:{style:"thin",color:{rgb:"18201E"}},right:{style:"thin",color:{rgb:"18201E"}}};
+    const style=(r,c,extra)=>{const a=XLSX.utils.encode_cell({r,c});ws[a]||={t:"s",v:""};ws[a].s={...(ws[a].s||{}),...extra,border};};
+    for(let c=0;c<4;c++)style(0,c,{fill:{fgColor:{rgb:"173D35"}},font:{bold:true,color:{rgb:"FFFFFF"},sz:16},alignment:{horizontal:"center"}});
+    for(let c=0;c<4;c++)style(3,c,{fill:{fgColor:{rgb:"EAF1ED"}},font:{bold:true,color:{rgb:"173D35"}},alignment:{horizontal:"center"}});
+    for(let r=4;r<rows.length-1;r++)for(let c=0;c<4;c++)style(r,c,{fill:{fgColor:{rgb:r%2?"FFFFFF":"F5F6F5"}},font:{bold:c===3},alignment:{horizontal:"center"},numFmt:c===3?'#,##0':'General'});
+    for(let c=0;c<4;c++)style(rows.length-1,c,{fill:{fgColor:{rgb:"FFF2D2"}},font:{bold:true},alignment:{horizontal:"center"},numFmt:c===3?'#,##0':'General'});
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Inventario Insumos");
+    XLSX.writeFile(wb,`Inventario_Insumos_${new Date().toISOString().slice(0,10)}.xlsx`);
+  }catch(error){console.error(error);alert("No se pudo generar el Excel del inventario de insumos.");}
+  finally{button.disabled=false;button.textContent=original;}
+});
 
 // INVENTARIO DE MATERIAL: colección y movimientos independientes del inventario de cajas.
 const MATERIAL_COLLECTION = "inventario_material";
@@ -2888,19 +3154,63 @@ function scheduleMaterialAdjustment(key) {
   if(previousTimer)clearTimeout(previousTimer);
   materialAdjustmentTimers.set(key,setTimeout(()=>flushMaterialAdjustment(key),MATERIAL_ADJUSTMENT_DEBOUNCE_MS));
 }
+let activeMaterialCellAdjustment = null;
 $("materialTableBody").addEventListener("click",event=>{
   const button=event.target.closest("[data-material-item][data-material-measure][data-material-sign]");
   if(!button||!materialReady)return;
   const item=materialItems.find(x=>x.id===button.dataset.materialItem&&x.active!==false);
   const measure=MATERIAL_MEASURES.find(x=>x.key===button.dataset.materialMeasure);
-  const delta=Number(button.dataset.materialSign);
-  if(!item||!measure||![-1,1].includes(delta))return;
-  const key=materialPendingKey(item.id,measure.key);
-  const projected=materialDisplayedValue(item,measure.key)+delta;
-  if(projected<0)return;
-  materialPendingAdjustments.set(key,Number(materialPendingAdjustments.get(key)||0)+delta);
-  renderMaterialTable();
-  scheduleMaterialAdjustment(key);
+  const sign=Number(button.dataset.materialSign);
+  if(!item||!measure||![-1,1].includes(sign))return;
+  activeMaterialCellAdjustment={itemId:item.id,measureKey:measure.key,sign};
+  $("materialCellAdjustmentTitle").textContent=sign>0?"Agregar existencias":"Restar existencias";
+  $("materialCellAdjustmentDescription").textContent=`${item.color} · ${item.reference} · ${measure.label}. Existencia actual: ${materialDisplayedValue(item,measure.key).toLocaleString("es-CO")}.`;
+  $("materialCellAdjustmentAmount").value="";
+  $("materialCellAdjustmentMessage").textContent=sign>0?"Escribe cuántas unidades deseas agregar.":"Escribe cuántas unidades deseas restar.";
+  $("confirmMaterialCellAdjustment").disabled=false;
+  openInventoryModal("materialCellAdjustmentModal");
+  $("materialCellAdjustmentAmount").focus();
+});
+function closeMaterialCellAdjustmentModal(){
+  closeInventoryModal("materialCellAdjustmentModal");
+  activeMaterialCellAdjustment=null;
+}
+$("closeMaterialCellAdjustment").addEventListener("click",closeMaterialCellAdjustmentModal);
+$("cancelMaterialCellAdjustment").addEventListener("click",closeMaterialCellAdjustmentModal);
+$("materialCellAdjustmentModal").addEventListener("click",event=>{
+  if(event.target.id==="materialCellAdjustmentModal")closeMaterialCellAdjustmentModal();
+});
+$("materialCellAdjustmentForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(!activeMaterialCellAdjustment||!materialReady)return;
+  const amount=Number($("materialCellAdjustmentAmount").value);
+  if(!Number.isInteger(amount)||amount<1){$("materialCellAdjustmentMessage").textContent="Ingresa un número entero mayor que cero.";return;}
+  const {itemId,measureKey,sign}=activeMaterialCellAdjustment;
+  const item=materialItems.find(x=>x.id===itemId&&x.active!==false);
+  const measure=MATERIAL_MEASURES.find(x=>x.key===measureKey);
+  if(!item||!measure){closeMaterialCellAdjustmentModal();return;}
+  if(sign<0&&amount>materialDisplayedValue(item,measureKey)){
+    $("materialCellAdjustmentMessage").textContent="No puedes restar más unidades de las existencias disponibles.";
+    return;
+  }
+  const key=materialPendingKey(itemId,measureKey);
+  const confirmButton=$("confirmMaterialCellAdjustment");
+  confirmButton.disabled=true;confirmButton.textContent="Actualizando…";
+  try{
+    const pendingTimer=materialAdjustmentTimers.get(key);
+    if(pendingTimer){clearTimeout(pendingTimer);materialAdjustmentTimers.delete(key);}
+    const pending=Number(materialPendingAdjustments.get(key)||0);
+    if(pending){await flushMaterialAdjustment(key);}
+    materialPendingAdjustments.set(key,sign*amount);
+    await flushMaterialAdjustment(key);
+    closeMaterialCellAdjustmentModal();
+  }catch(error){
+    console.error("No se pudo actualizar la cantidad:",error);
+    $("materialCellAdjustmentMessage").textContent=error.message||"No se pudo actualizar la existencia. Inténtalo de nuevo.";
+  }finally{
+    confirmButton.disabled=false;confirmButton.textContent="OK";
+    renderMaterialTable();
+  }
 });
 
 $("openMaterialReferencesButton").addEventListener("click",()=>{if(isInventoryOnlyUser())return;renderMaterialReferenceManager();openInventoryModal("materialReferencesModal");});

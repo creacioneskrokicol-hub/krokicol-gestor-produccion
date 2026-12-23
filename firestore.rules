@@ -99,6 +99,43 @@ service cloud.firestore {
       allow delete: if productionOperator();
     }
 
+    // Inventario de insumos: independiente del inventario de material y cajas.
+    match /inventario_insumos/{referenceId} {
+      allow read: if authorized();
+      allow create, delete: if productionOperator();
+      allow update: if productionOperator() || (
+        inventoryOnly() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["quantity", "updatedAt", "updatedBy"]) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(["quantity"]) &&
+        request.resource.data.quantity is int && request.resource.data.quantity >= 0 &&
+        request.resource.data.color == resource.data.color &&
+        request.resource.data.reference == resource.data.reference &&
+        request.resource.data.active == resource.data.active
+      );
+    }
+    match /inventario_insumos_movimientos/{movementId} {
+      allow read: if productionOperator();
+      allow create: if productionOperator() || (
+        inventoryOnly() &&
+        request.resource.data.keys().hasOnly(["referenceId", "color", "reference", "measure", "measureLabel", "previous", "delta", "result", "type", "user", "createdAt", "units"]) &&
+        request.resource.data.measure == "quantity" &&
+        request.resource.data.type in ["entrada", "salida"] &&
+        request.resource.data.previous is int && request.resource.data.delta is int && request.resource.data.delta != 0 &&
+        request.resource.data.result is int && request.resource.data.result >= 0 &&
+        request.resource.data.result == request.resource.data.previous + request.resource.data.delta &&
+        request.resource.data.user == request.auth.token.email
+      );
+      allow update, delete: if productionOperator();
+    }
+    match /inventario_insumos_meta/{metaId} {
+      allow read: if authorized();
+      allow create: if productionOperator() || (inventoryOnly() &&
+        request.resource.data.keys().hasOnly(["lastUser", "updatedAt"]) && request.resource.data.lastUser == request.auth.token.email);
+      allow update: if productionOperator() || (inventoryOnly() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastUser", "updatedAt"]) && request.resource.data.lastUser == request.auth.token.email);
+      allow delete: if productionOperator();
+    }
+
     // Denegación por defecto: otras colecciones quedan reservadas al administrador.
     match /{document=**} { allow read, write: if admin(); }
   }

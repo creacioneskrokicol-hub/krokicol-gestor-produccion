@@ -973,3 +973,8 @@ tbody td, .tpu-operator-name, .tpu-operator-meta {
 .tpu-summary-table thead th[rowspan="2"]{background:#e0eee7;color:#23483b}
 .tpu-summary-table tbody td:nth-child(1),.tpu-summary-table tbody td:nth-child(2),.tpu-summary-table tbody td:nth-child(3){white-space:nowrap}
 .tpu-summary-table tbody td:nth-child(4){font-weight:850;color:#1b5142}
+
+/* Acciones para editar los nombres de insumos y referencias existentes. */
+.inventory-manager-actions{display:flex;align-items:center;gap:8px}
+.inventory-edit-reference{border:1px solid #d5e2dc;background:#edf4f0;color:#12483f;border-radius:8px;padding:6px 10px;font-weight:700;cursor:pointer}
+.inventory-edit-reference:hover{background:#dcebe3}

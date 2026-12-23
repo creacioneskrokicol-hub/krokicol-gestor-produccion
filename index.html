@@ -420,6 +420,18 @@
       </div>
       <button class="button primary" type="submit">Agregar referencia</button>
     </form>
+    <form id="editSupplyReferenceForm" class="inventory-form" hidden style="margin-top:16px;padding:14px;border:1px solid #d7e1dc;border-radius:12px;background:#f7faf8">
+      <div class="inventory-existing-heading" style="margin:0 0 10px"><strong>Editar insumo y referencia</strong></div>
+      <div class="material-reference-fields">
+        <label>Insumo<input id="editSupplyColor" maxlength="60" required></label>
+        <label>Referencia<input id="editSupplyReference" maxlength="80" required></label>
+      </div>
+      <p id="editSupplyReferenceMessage" class="inventory-validation" aria-live="polite"></p>
+      <div class="inventory-modal-actions">
+        <button class="button secondary" id="cancelEditSupplyReference" type="button">Cancelar</button>
+        <button class="button primary" id="saveEditSupplyReference" type="submit">Guardar cambios</button>
+      </div>
+    </form>
     <div class="inventory-existing-heading"><strong>Referencias registradas</strong><span id="supplyReferenceCount"></span></div>
     <div id="supplyReferenceManager" class="inventory-reference-manager"></div>
     <p class="inventory-modal-note">Al retirar una referencia, su historial de movimientos se conserva y deja de aparecer en la tabla principal.</p>
@@ -457,6 +469,18 @@
         <label>S 1.5<input id="newMaterialS15" type="number" min="0" step="1" value="0" required></label>
       </div>
       <button class="button primary" type="submit">Agregar referencia</button>
+    </form>
+    <form id="editMaterialReferenceForm" class="inventory-form" hidden style="margin-top:16px;padding:14px;border:1px solid #d7e1dc;border-radius:12px;background:#f7faf8">
+      <div class="inventory-existing-heading" style="margin:0 0 10px"><strong>Editar color y referencia</strong></div>
+      <div class="material-reference-fields">
+        <label>Color<input id="editMaterialColor" maxlength="60" required></label>
+        <label>Referencia<input id="editMaterialReference" maxlength="80" required></label>
+      </div>
+      <p id="editMaterialReferenceMessage" class="inventory-validation" aria-live="polite"></p>
+      <div class="inventory-modal-actions">
+        <button class="button secondary" id="cancelEditMaterialReference" type="button">Cancelar</button>
+        <button class="button primary" id="saveEditMaterialReference" type="submit">Guardar cambios</button>
+      </div>
     </form>
     <div class="inventory-existing-heading"><strong>Referencias registradas</strong><span id="materialReferenceCount"></span></div>
     <div id="materialReferenceManager" class="inventory-reference-manager"></div>

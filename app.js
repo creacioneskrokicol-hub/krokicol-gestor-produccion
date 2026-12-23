@@ -266,10 +266,38 @@ $("loginForm").addEventListener("submit", async event => {
 });
 
 $("logoutButton").addEventListener("click", async () => {
-  if (confirm("¿Quieres cerrar tu sesión?")) await signOut(auth);
+  if (confirm("¿Quieres cerrar tu sesión?")) {
+    try { sessionStorage.removeItem(KROKI_LAST_VIEW_KEY); sessionStorage.removeItem(KROKI_LAST_SCROLL_KEY); } catch (_) {}
+    await signOut(auth);
+  }
 });
 
+// Mantiene la sección actual y la posición de pantalla después de una recarga.
+const KROKI_LAST_VIEW_KEY = "kroki_last_view_v1";
+const KROKI_LAST_SCROLL_KEY = "kroki_last_scroll_v1";
+let krokiScrollSavePending = false;
+function saveKrokiPosition() {
+  try {
+    const view = history.state?.krokiApp ? history.state.krokiView : (sessionStorage.getItem(KROKI_LAST_VIEW_KEY) || "home");
+    sessionStorage.setItem(KROKI_LAST_VIEW_KEY, view || "home");
+    sessionStorage.setItem(KROKI_LAST_SCROLL_KEY, String(window.scrollY || 0));
+  } catch (error) { console.warn("No se pudo guardar la posición actual.", error); }
+}
+function restoreKrokiPosition() {
+  let savedScroll = 0;
+  try { savedScroll = Math.max(0, Number(sessionStorage.getItem(KROKI_LAST_SCROLL_KEY)) || 0); } catch (_) {}
+  requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top: savedScroll, left: 0, behavior: "auto" })));
+}
+window.addEventListener("scroll", () => {
+  if (krokiScrollSavePending) return;
+  krokiScrollSavePending = true;
+  requestAnimationFrame(() => { krokiScrollSavePending = false; saveKrokiPosition(); });
+}, { passive: true });
+window.addEventListener("pagehide", saveKrokiPosition);
+try { if ("scrollRestoration" in history) history.scrollRestoration = "manual"; } catch (_) {}
+
 function showHome() {
+  try { sessionStorage.setItem(KROKI_LAST_VIEW_KEY, "home"); sessionStorage.setItem(KROKI_LAST_SCROLL_KEY, "0"); } catch (_) {}
   if (signatureUnsubscribe) { signatureUnsubscribe(); signatureUnsubscribe = null; }
   const signatureView = $("signatureView"); if (signatureView) signatureView.hidden = true;
   if (history.state?.krokiApp && history.state.krokiView !== "home") {
@@ -290,6 +318,7 @@ function showHome() {
 }
 function hideMainViews(){["homeScreen","sectionView","formatsView","programacionView","inventoryView","materialInventoryView","supplyInventoryView","blankFormatsView","operariosView","operariosTpuView","areasView","lotsView","signatureView"].forEach(id=>{const el=$(id);if(el)el.hidden=true;});}
 function openSection(key, addHistory = true) {
+  try { sessionStorage.setItem(KROKI_LAST_VIEW_KEY, key); if (addHistory) sessionStorage.setItem(KROKI_LAST_SCROLL_KEY, "0"); } catch (_) {}
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
   }
@@ -696,8 +725,12 @@ onAuthStateChanged(auth, user => {
   }
   updateSessionIndicators(user);
   applyUserPermissions(user);
-  if (user && !history.state?.krokiApp) {
-    history.replaceState({ krokiApp: true, krokiView: "home" }, "", location.href);
+  let savedView = "home";
+  if (user) {
+    try { savedView = sessionStorage.getItem(KROKI_LAST_VIEW_KEY) || history.state?.krokiView || "home"; } catch (_) {}
+    if (!history.state?.krokiApp || history.state.krokiView !== savedView) {
+      history.replaceState({ krokiApp: true, krokiView: savedView }, "", location.href);
+    }
   }
   $("authScreen").hidden = !!user;
   $("homeScreen").hidden = !user;
@@ -705,10 +738,19 @@ onAuthStateChanged(auth, user => {
   $("formatsView").hidden = true;
   $("programacionView").hidden = true;
   $("inventoryView").hidden = true;
+  $("materialInventoryView").hidden = true;
+  $("supplyInventoryView").hidden = true;
   $("blankFormatsView").hidden = true;
   $("operariosView").hidden = true;
   $("operariosTpuView").hidden = true;
   $("areasView").hidden = true;
+  $("lotsView").hidden = true;
+  if (user && savedView && savedView !== "home") {
+    openSection(savedView, false);
+    restoreKrokiPosition();
+  } else if (user) {
+    showHome();
+  }
 });
 
 
@@ -3035,12 +3077,58 @@ function renderMaterialReferenceManager() {
   const active=sortedMaterialItems();
   $("materialReferenceCount").textContent=`${active.length} referencias`;
   const groups=[...new Set(active.map(x=>x.color))];
-  $("materialReferenceManager").innerHTML=groups.map(color=>`<div class="inventory-manager-group"><strong>${inventoryEscape(color)}</strong>${active.filter(x=>x.color===color).map(item=>`<div class="inventory-manager-row"><span>${inventoryEscape(item.reference)}</span><button type="button" class="inventory-remove-reference" data-remove-material="${inventoryEscape(item.id)}">Retirar</button></div>`).join("")}</div>`).join("") || '<p class="inventory-empty">No hay referencias activas.</p>';
+  $("materialReferenceManager").innerHTML=groups.map(color=>`<div class="inventory-manager-group"><strong>${inventoryEscape(color)}</strong>${active.filter(x=>x.color===color).map(item=>`<div class="inventory-manager-row"><span>${inventoryEscape(item.reference)}</span><div class="inventory-manager-actions"><button type="button" class="inventory-edit-reference" data-edit-material="${inventoryEscape(item.id)}">Editar</button><button type="button" class="inventory-remove-reference" data-remove-material="${inventoryEscape(item.id)}">Retirar</button></div></div>`).join("")}</div>`).join("") || '<p class="inventory-empty">No hay referencias activas.</p>';
   $("materialReferenceManager").querySelectorAll("[data-remove-material]").forEach(button=>{
     if(isInventoryOnlyUser()) button.hidden=true;
     button.addEventListener("click",()=>removeMaterialReference(button.dataset.removeMaterial));
   });
+  $("materialReferenceManager").querySelectorAll("[data-edit-material]").forEach(button=>{
+    if(isInventoryOnlyUser()) button.hidden=true;
+    button.addEventListener("click",()=>editMaterialReference(button.dataset.editMaterial));
+  });
 }
+let editingMaterialReferenceId=null;
+function editMaterialReference(id){
+  if(isInventoryOnlyUser()){alert("Tu usuario no puede administrar referencias.");return;}
+  const item=materialItems.find(x=>x.id===id&&x.active!==false);if(!item)return;
+  editingMaterialReferenceId=id;
+  $("editMaterialColor").value=item.color||"";
+  $("editMaterialReference").value=item.reference||"";
+  $("editMaterialReferenceMessage").textContent="Modifica los campos y guarda los cambios. Las existencias de las cuatro medidas se conservarán.";
+  $("saveEditMaterialReference").disabled=false;
+  $("saveEditMaterialReference").textContent="Guardar cambios";
+  $("editMaterialReferenceForm").hidden=false;
+  $("editMaterialColor").focus();
+  $("editMaterialReferenceForm").scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function cancelEditMaterialReference(){
+  editingMaterialReferenceId=null;
+  $("editMaterialReferenceForm").reset();
+  $("editMaterialReferenceForm").hidden=true;
+  $("editMaterialReferenceMessage").textContent="";
+}
+$("cancelEditMaterialReference").addEventListener("click",cancelEditMaterialReference);
+$("editMaterialReferenceForm").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(isInventoryOnlyUser()){alert("Tu usuario no puede administrar referencias.");return;}
+  const id=editingMaterialReferenceId;
+  const item=materialItems.find(x=>x.id===id&&x.active!==false);
+  if(!item){cancelEditMaterialReference();return;}
+  const color=$("editMaterialColor").value.trim().replace(/\s+/g," ").toLocaleUpperCase("es");
+  const reference=$("editMaterialReference").value.trim().replace(/\s+/g," ");
+  if(!color||!reference){$("editMaterialReferenceMessage").textContent="El color y la referencia no pueden quedar vacíos.";return;}
+  const duplicate=materialItems.some(x=>x.id!==id&&x.active!==false&&(x.color||"").toLocaleLowerCase("es")===color.toLocaleLowerCase("es")&&(x.reference||"").toLocaleLowerCase("es")===reference.toLocaleLowerCase("es"));
+  if(duplicate){$("editMaterialReferenceMessage").textContent="Ya existe esa referencia para ese color.";return;}
+  if(color===item.color&&reference===item.reference){cancelEditMaterialReference();return;}
+  const button=$("saveEditMaterialReference");button.disabled=true;button.textContent="Guardando…";
+  try{
+    await setDoc(doc(db,MATERIAL_COLLECTION,id),{color,reference,updatedAt:serverTimestamp(),updatedBy:auth.currentUser?.email||"Usuario"},{merge:true});
+    await addDoc(collection(db,MATERIAL_MOVEMENTS),{referenceId:id,previousColor:item.color||"",previousReference:item.reference||"",color,reference,type:"editar_referencia",user:auth.currentUser?.email||"Usuario",createdAt:serverTimestamp()});
+    await setDoc(doc(db,MATERIAL_META_COLLECTION,MATERIAL_META_ID),{lastUser:auth.currentUser?.email||"Usuario",updatedAt:serverTimestamp()},{merge:true});
+    cancelEditMaterialReference();
+  }catch(error){console.error(error);$("editMaterialReferenceMessage").textContent="No se pudieron guardar los cambios. Verifica los permisos de Firebase.";}
+  finally{button.disabled=false;button.textContent="Guardar cambios";}
+});
 function refreshMaterialReferenceSelect() {
   const select=$("materialReferenceSelect"), current=select.value;
   const active=sortedMaterialItems();
@@ -3290,3 +3378,16 @@ $("materialQuantityForm").addEventListener("submit",async event=>{
     if (status) status.textContent = `Respaldo descargado. Se incluyeron ${Object.keys(entries).length} grupos de datos.`;
   });
 })();
+
+
+
+/* UX: los campos numéricos que comienzan en cero quedan vacíos al enfocarlos,
+   para que el usuario pueda escribir directamente sin tener que borrar el 0. */
+document.addEventListener("focusin", (event) => {
+  const field = event.target;
+  if (!(field instanceof HTMLInputElement) || field.type !== "number") return;
+  if (field.value.trim() === "0") {
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+});

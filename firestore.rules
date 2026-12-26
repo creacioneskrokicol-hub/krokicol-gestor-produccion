@@ -6,6 +6,7 @@ service cloud.firestore {
     function supervisor() { return signedIn() && request.auth.uid == "6ScLcSUflCa00BB99FLeRnMoBVl1"; }
     function inventoryOnly() { return signedIn() && request.auth.uid == "JjDizJok57dmq1aMhJKiHt5lax72"; }
     function inventoryViewer() { return signedIn() && request.auth.token.email == "creacioneskrokicol+consultarinventario@gmail.com"; }
+    function supplyManager() { return signedIn() && request.auth.uid == "ACn0npkVxaRArmt0UEVuS55Vhtx2"; }
     function productionOperator() { return admin() || supervisor(); }
     function authorized() { return productionOperator() || inventoryOnly() || inventoryViewer(); }
 
@@ -99,11 +100,12 @@ service cloud.firestore {
       allow delete: if productionOperator();
     }
 
-    // Inventario de insumos: independiente del inventario de material y cajas.
+    // Inventario de insumos: el nuevo perfil INSUMOS tiene control completo y exclusivo.
+    // El usuario INVENTARIOS conserva sus permisos limitados de actualización de existencias.
     match /inventario_insumos/{referenceId} {
-      allow read: if authorized();
-      allow create, delete: if productionOperator();
-      allow update: if productionOperator() || (
+      allow read: if authorized() || supplyManager();
+      allow create, delete: if productionOperator() || supplyManager();
+      allow update: if productionOperator() || supplyManager() || (
         inventoryOnly() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["quantity", "updatedAt", "updatedBy"]) &&
         request.resource.data.diff(resource.data).affectedKeys().hasAny(["quantity"]) &&
@@ -114,8 +116,8 @@ service cloud.firestore {
       );
     }
     match /inventario_insumos_movimientos/{movementId} {
-      allow read: if productionOperator();
-      allow create: if productionOperator() || (
+      allow read: if productionOperator() || supplyManager();
+      allow create: if productionOperator() || supplyManager() || (
         inventoryOnly() &&
         request.resource.data.keys().hasOnly(["referenceId", "color", "reference", "measure", "measureLabel", "previous", "delta", "result", "type", "user", "createdAt", "units"]) &&
         request.resource.data.measure == "quantity" &&
@@ -125,15 +127,15 @@ service cloud.firestore {
         request.resource.data.result == request.resource.data.previous + request.resource.data.delta &&
         request.resource.data.user == request.auth.token.email
       );
-      allow update, delete: if productionOperator();
+      allow update, delete: if productionOperator() || supplyManager();
     }
     match /inventario_insumos_meta/{metaId} {
-      allow read: if authorized();
-      allow create: if productionOperator() || (inventoryOnly() &&
+      allow read: if authorized() || supplyManager();
+      allow create: if productionOperator() || supplyManager() || (inventoryOnly() &&
         request.resource.data.keys().hasOnly(["lastUser", "updatedAt"]) && request.resource.data.lastUser == request.auth.token.email);
-      allow update: if productionOperator() || (inventoryOnly() &&
+      allow update: if productionOperator() || supplyManager() || (inventoryOnly() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["lastUser", "updatedAt"]) && request.resource.data.lastUser == request.auth.token.email);
-      allow delete: if productionOperator();
+      allow delete: if productionOperator() || supplyManager();
     }
 
     // Denegación por defecto: otras colecciones quedan reservadas al administrador.

@@ -53,17 +53,21 @@ const ADMIN_UID = "K8NqFswOi2dxfovzQnZ4t7fKosL2";
 const SUPERVISOR_UID = "6ScLcSUflCa00BB99FLeRnMoBVl1";
 const INVENTORY_ONLY_UID = "JjDizJok57dmq1aMhJKiHt5lax72";
 const INVENTORY_VIEWER_EMAIL = "creacioneskrokicol+consultarinventario@gmail.com";
+const SUPPLY_MANAGER_UID = "ACn0npkVxaRArmt0UEVuS55Vhtx2";
+const SUPPLY_MANAGER_EMAIL = "creacioneskrokicol+insumos@gmail.com";
+function isSupplyManagerUser(user = auth.currentUser) { return !!user && user.uid === SUPPLY_MANAGER_UID; }
 function isInventoryViewer(user = auth.currentUser) { return !!user && String(user.email || "").toLowerCase() === INVENTORY_VIEWER_EMAIL; }
 function isAdminUser(user = auth.currentUser) { return !!user && user.uid === ADMIN_UID; }
 function isSupervisorUser(user = auth.currentUser) { return !!user && user.uid === SUPERVISOR_UID; }
 function isInventoryOnlyUser(user = auth.currentUser) { return !!user && user.uid === INVENTORY_ONLY_UID; }
 function canOperateProduction(user = auth.currentUser) { return isAdminUser(user) || isSupervisorUser(user); }
-function isAuthorizedUser(user = auth.currentUser) { return canOperateProduction(user) || isInventoryOnlyUser(user) || isInventoryViewer(user); }
+function isAuthorizedUser(user = auth.currentUser) { return canOperateProduction(user) || isInventoryOnlyUser(user) || isInventoryViewer(user) || isSupplyManagerUser(user); }
 function getSessionRoleLabel(user = auth.currentUser) {
   if (isAdminUser(user)) return "Administrador";
   if (isSupervisorUser(user)) return "Supervisor";
   if (isInventoryOnlyUser(user)) return "Inventario";
   if (isInventoryViewer(user)) return "Supervisor";
+  if (isSupplyManagerUser(user)) return "INSUMOS";
   return "Sin sesión";
 }
 function updateSessionIndicators(user = auth.currentUser) {
@@ -88,16 +92,20 @@ function updateSessionIndicators(user = auth.currentUser) {
     badge.dataset.role = role.toLowerCase();
   });
 }
-function writeProductionExcel(...args) { if (isInventoryViewer()) { alert("Tu perfil solo puede consultar los inventarios; no puede descargar Excel."); return; } if (isInventoryOnlyUser()) { alert("Tu perfil solo puede descargar el Excel de Inventario."); return; } return XLSX.writeFile(...args); }
+function writeProductionExcel(...args) { if (isSupplyManagerUser()) { alert("Tu perfil solo tiene acceso al Inventario de Insumos."); return; } if (isInventoryViewer()) { alert("Tu perfil solo puede consultar los inventarios; no puede descargar Excel."); return; } if (isInventoryOnlyUser()) { alert("Tu perfil solo puede descargar el Excel de Inventario."); return; } return XLSX.writeFile(...args); }
 function applyUserPermissions(user) {
   const inventoryOnly = isInventoryOnlyUser(user);
   const inventoryViewer = isInventoryViewer(user);
+  const supplyManager = isSupplyManagerUser(user);
   const admin = isAdminUser(user);
   document.body.classList.toggle("inventory-readonly", inventoryOnly);
   document.body.classList.toggle("inventory-viewer", inventoryViewer);
+  document.body.classList.toggle("supply-manager", supplyManager);
   document.querySelectorAll("[data-section]").forEach(button => {
     const key = button.dataset.section;
-    button.hidden = inventoryViewer && !["inventario", "inventario-material", "inventario-insumos"].includes(key);
+    button.hidden = supplyManager
+      ? key !== "inventario-insumos"
+      : inventoryViewer && !["inventario", "inventario-material", "inventario-insumos"].includes(key);
   });
   // Todos pueden consultar la biblioteca maestra; solo el administrador la modifica.
   document.querySelectorAll(".formats-guide-section").forEach(section => { section.hidden = false; });
@@ -106,9 +114,11 @@ function applyUserPermissions(user) {
   if (referencesButton) referencesButton.hidden = inventoryOnly;
   const materialReferencesButton = $("openMaterialReferencesButton");
   if (materialReferencesButton) materialReferencesButton.hidden = inventoryOnly;
-  if (inventoryViewer) { document.querySelectorAll(".formats-guide-section, .backup-panel").forEach(el => el.hidden = true); document.querySelectorAll(".lots-quick-access").forEach(el => el.hidden = true); }
+  if (inventoryViewer || supplyManager) { document.querySelectorAll(".formats-guide-section, .backup-panel").forEach(el => el.hidden = true); document.querySelectorAll(".lots-quick-access").forEach(el => el.hidden = true); }
   const intro = document.querySelector(".home-intro .muted");
-  if (intro) intro.textContent = inventoryViewer
+  if (intro) intro.textContent = supplyManager
+    ? "Acceso exclusivo: puedes administrar el Inventario de Insumos."
+    : inventoryViewer
     ? "Acceso de consulta: puedes visualizar Inventario Cajas e Inventario de Material."
     : inventoryOnly
     ? "Puedes consultar todas las secciones. Solo puedes actualizar las existencias del inventario."
@@ -116,6 +126,7 @@ function applyUserPermissions(user) {
     : "Acceso de supervisor: puedes gestionar la operación y los registros.";
   applyInventoryReadOnlyUI();
   applyInventoryViewerUI();
+  applySupplyManagerUI();
 }
 
 // Refuerza la vista de solo lectura del usuario de inventarios en pantallas
@@ -193,6 +204,19 @@ function applyInventoryViewerUI() {
   document.querySelectorAll("#inventoryView input, #materialInventoryView input, #inventoryView select, #materialInventoryView select, #inventoryView textarea, #materialInventoryView textarea").forEach(el => { el.disabled = true; el.readOnly = true; });
   document.querySelectorAll('a[download], button[id*="download" i], button[class*="download" i]').forEach(el => { el.hidden = true; el.disabled = true; });
 }
+function applySupplyManagerUI() {
+  if (!isSupplyManagerUser()) return;
+  document.querySelectorAll("[data-section]").forEach(button => { button.hidden = button.dataset.section !== "inventario-insumos"; });
+  document.querySelectorAll(".formats-guide-section, .backup-panel, .lots-quick-access").forEach(el => { el.hidden = true; });
+  const intro = document.querySelector(".home-intro .muted");
+  const message = "Acceso exclusivo: puedes administrar el Inventario de Insumos.";
+  // Evita que el MutationObserver se dispare a sí mismo indefinidamente.
+  if (intro && intro.textContent !== message) intro.textContent = message;
+  // El acceso al módulo se mantiene; las demás vistas se bloquean también al navegar por historial.
+}
+const supplyManagerObserver = new MutationObserver(() => applySupplyManagerUI());
+supplyManagerObserver.observe(document.documentElement, { childList: true, subtree: true });
+
 const inventoryViewerObserver = new MutationObserver(() => applyInventoryViewerUI());
 inventoryViewerObserver.observe(document.documentElement, { childList: true, subtree: true });
 
@@ -249,7 +273,9 @@ $("loginForm").addEventListener("submit", async event => {
       ? "inventarios.kroki@gmail.com"
       : normalizedLogin === "consultar inventario"
         ? INVENTORY_VIEWER_EMAIL
-        : loginValue;
+        : normalizedLogin === "insumos"
+          ? SUPPLY_MANAGER_EMAIL
+          : loginValue;
     await signInWithEmailAndPassword(auth, authEmail, $("loginPassword").value);
   } catch (error) {
     const messages = {
@@ -322,6 +348,7 @@ function openSection(key, addHistory = true) {
   if (addHistory && history.state?.krokiApp) {
     history.pushState({ krokiApp: true, krokiView: key }, "", location.href);
   }
+  if (isSupplyManagerUser() && key !== "inventario-insumos") { alert("Tu usuario solo tiene acceso al Inventario de Insumos."); return; }
   if (isInventoryViewer() && !["inventario", "inventario-material", "inventario-insumos"].includes(key)) { alert("Tu usuario solo tiene acceso de consulta a los inventarios."); return; }
   if (key === "firma-digital") { hideMainViews(); $("signatureView").hidden = false; openSignatureView(); return; }
   if (key === "lotes") { hideMainViews(); $("lotsView").hidden = false; renderLotsDashboard(false); return; }
@@ -714,7 +741,7 @@ onAuthStateChanged(auth, user => {
     });
     return;
   }
-  if (user && !isInventoryViewer(user)) startProductionSync(user);
+  if (user && !isInventoryViewer(user) && !isSupplyManagerUser(user)) startProductionSync(user);
   else {
     if (productionUnsubscribe) productionUnsubscribe();
     productionUnsubscribe = null;
